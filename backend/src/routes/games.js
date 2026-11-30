@@ -27,7 +27,7 @@ async function hostOrAdmin(req, res, next) {
   if (req.user.isadmin) return next();
   const { rows } = await db.query("SELECT CreatedBy FROM Games WHERE GID = $1", [req.params.id]).catch(() => ({ rows: [] }));
   if (!rows[0]) return res.status(404).json({ error: "Game not found" });
-  if (rows[0].createdby !== req.user.username) return res.status(403).json({ error: "Only the host or an admin can do that" });
+  if ((rows[0].createdby || "").toLowerCase() !== req.user.username.toLowerCase()) return res.status(403).json({ error: "Only the host or an admin can do that" });
   next();
 }
 
@@ -39,7 +39,7 @@ router.get("/", async (req, res) => {
     const { rows } = await db.query(
       `SELECT * FROM Games WHERE NOT EXISTS (
          SELECT 1 FROM GamePlayers JOIN Users ON Users.UID = GamePlayers.UID
-         WHERE GamePlayers.GID = Games.GID AND Users.Username = $1
+         WHERE GamePlayers.GID = Games.GID AND LOWER(Users.Username) = $1
            AND GamePlayers.Status IN ('declined', 'not_selected'))
        ORDER BY GameTime DESC`,
       [username]
@@ -318,7 +318,7 @@ router.post("/:id/subgame", requireAdmin, async (req, res) => {
 
     // Record team 1 players
     for (const [seat, name] of team1.entries()) {
-      const { rows } = await db.query("SELECT * FROM Users WHERE Username = $1", [name.toLowerCase()]);
+      const { rows } = await db.query("SELECT * FROM Users WHERE LOWER(Username) = LOWER($1)", [String(name)]);
       if (rows.length > 0) {
         await db.query(
           "INSERT INTO SubGamePlayers (SGID, UID, Team, IsWinner, Seat) VALUES ($1, $2, $3, $4, $5)",
@@ -329,7 +329,7 @@ router.post("/:id/subgame", requireAdmin, async (req, res) => {
 
     // Record team 2 players
     for (const [seat, name] of team2.entries()) {
-      const { rows } = await db.query("SELECT * FROM Users WHERE Username = $1", [name.toLowerCase()]);
+      const { rows } = await db.query("SELECT * FROM Users WHERE LOWER(Username) = LOWER($1)", [String(name)]);
       if (rows.length > 0) {
         await db.query(
           "INSERT INTO SubGamePlayers (SGID, UID, Team, IsWinner, Seat) VALUES ($1, $2, $3, $4, $5)",
@@ -374,7 +374,7 @@ router.post("/:id/leave", async (req, res) => {
     const username = req.body.username.trim().toLowerCase();
     const gameId = req.params.id;
 
-    const { rows } = await db.query("SELECT * FROM Users WHERE Username = $1", [username]);
+    const { rows } = await db.query("SELECT * FROM Users WHERE LOWER(Username) = $1", [username]);
     if (rows.length > 0) {
       await db.query("DELETE FROM GamePlayers WHERE GID = $1 AND UID = $2", [gameId, rows[0].uid]);
     }
@@ -393,10 +393,44 @@ router.post("/:id/delete", async (req, res) => {
 
     const { rows } = await db.query("SELECT * FROM Games WHERE GID = $1", [gameId]);
     if (rows.length === 0) return res.status(404).json({ error: "Game not found" });
-    if (rows[0].createdby !== username) return res.status(403).json({ error: "Not authorized" });
+    if ((rows[0].createdby || "").toLowerCase() !== username) return res.status(403).json({ error: "Not authorized" });
 
     await db.query("DELETE FROM GamePlayers WHERE GID = $1", [gameId]);
     await db.query("DELETE FROM Games WHERE GID = $1", [gameId]);
+    res.json({ success: true });
+  } catch (e) {
+    console.error(e);
+    res.status(500).json({ error: "Server error" });
+  }
+});
+
+/* ADD A PLAYER TO AN EVENT AT ANY TIME (before or during the session), with no text. */
+router.post("/:id/addplayer", hostOrAdmin, async (req, res) => {
+  try {
+    const who = String(req.body.player || "").trim();
+    const { rows: g } = await db.query("SELECT Status FROM Games WHERE GID = $1", [req.params.id]);
+    if (g[0]?.status === "completed") return res.status(400).json({ error: "That session is over" });
+    const { rows } = await db.query("SELECT UID AS uid, Username AS username FROM Users WHERE LOWER(Username) = LOWER($1)", [who]);
+    if (!rows[0]) return res.status(404).json({ error: "User not found" });
+    await db.query(
+      `INSERT INTO GamePlayers (GID, UID, Status) VALUES ($1, $2, 'selected')
+       ON CONFLICT (GID, UID) DO UPDATE SET Status = 'selected'`,
+      [req.params.id, rows[0].uid]
+    );
+    res.json({ success: true, added: rows[0].username });
+  } catch (e) {
+    console.error(e);
+    res.status(500).json({ error: "Server error" });
+  }
+});
+
+/* REMOVE A PLAYER FROM AN EVENT, even after they were confirmed. Nobody is texted; the event just disappears for them. */
+router.post("/:id/removeplayer", hostOrAdmin, async (req, res) => {
+  try {
+    const who = String(req.body.player || "").trim();
+    const { rows } = await db.query("SELECT UID AS uid FROM Users WHERE LOWER(Username) = LOWER($1)", [who]);
+    if (!rows[0]) return res.status(404).json({ error: "User not found" });
+    await db.query("UPDATE GamePlayers SET Status = 'not_selected' WHERE GID = $1 AND UID = $2", [req.params.id, rows[0].uid]);
     res.json({ success: true });
   } catch (e) {
     console.error(e);
@@ -425,8 +459,15 @@ router.post("/:id/startgame", hostOrAdmin, async (req, res) => {
     const gameId = req.params.id;
     const duration = parseInt(req.body.durationMinutes ?? 15, 10);
 
-    if (!team1 || !team2) return res.status(400).json({ error: "Missing teams" });
+    if (!Array.isArray(team1) || !Array.isArray(team2)) return res.status(400).json({ error: "Missing teams" });
     if (!(duration >= 1 && duration <= 180)) return res.status(400).json({ error: "Duration must be 1-180 minutes" });
+
+    // Every picked name must be a real player: a name that matched nobody used to be skipped without a word.
+    const unknown = [];
+    for (const name of [...team1, ...team2]) {
+      if (!(await db.query("SELECT 1 FROM Users WHERE LOWER(Username) = LOWER($1)", [String(name)])).rows.length) unknown.push(name);
+    }
+    if (unknown.length) return res.status(400).json({ error: `Unknown player: ${unknown.join(", ")}` });
 
     const { rows: sgRows } = await db.query(
       "INSERT INTO SubGames (GID, Status, StartedAt, DurationMinutes) VALUES ($1, 'in_progress', NOW(), $2) RETURNING SGID",
@@ -435,13 +476,13 @@ router.post("/:id/startgame", hostOrAdmin, async (req, res) => {
     const sgid = sgRows[0].sgid;
 
     for (const [seat, name] of team1.entries()) {
-      const { rows } = await db.query("SELECT * FROM Users WHERE Username = $1", [name.toLowerCase()]);
+      const { rows } = await db.query("SELECT * FROM Users WHERE LOWER(Username) = LOWER($1)", [String(name)]);
       if (rows.length > 0) {
         await db.query("INSERT INTO SubGamePlayers (SGID, UID, Team, Seat) VALUES ($1, $2, 1, $3)", [sgid, rows[0].uid, seat]);
       }
     }
     for (const [seat, name] of team2.entries()) {
-      const { rows } = await db.query("SELECT * FROM Users WHERE Username = $1", [name.toLowerCase()]);
+      const { rows } = await db.query("SELECT * FROM Users WHERE LOWER(Username) = LOWER($1)", [String(name)]);
       if (rows.length > 0) {
         await db.query("INSERT INTO SubGamePlayers (SGID, UID, Team, Seat) VALUES ($1, $2, 2, $3)", [sgid, rows[0].uid, seat]);
       }

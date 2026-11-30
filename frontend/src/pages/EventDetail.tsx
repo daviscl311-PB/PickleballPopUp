@@ -51,6 +51,9 @@ export default function EventDetail() {
   const [chatMsg, setChatMsg] = useState('');
   const [chatOpen, setChatOpen] = useState(false);
   const [confirmEnd, setConfirmEnd] = useState(false);
+  const [allUsers, setAllUsers] = useState<string[]>([]);
+  const [addName, setAddName] = useState('');
+  const [confirmRemove, setConfirmRemove] = useState<string | null>(null);
 
   const load = async () => {
     if (!id) return;
@@ -118,6 +121,25 @@ export default function EventDetail() {
     catch (err) { show(err instanceof Error ? err.message : 'Error', 'error'); }
   };
 
+  // Host/admin roster changes work before and during the session and never text anyone.
+  const loadUsers = async () => {
+    try { setAllUsers((await apiFetch<{ username?: string; Username?: string }[]>('/api/games/users')).map(u => u.username ?? u.Username ?? '').filter(Boolean).sort((a, b) => a.localeCompare(b))); }
+    catch { /* the list just stays empty */ }
+  };
+
+  const handleAddPlayer = async () => {
+    if (!addName) return;
+    try { await apiFetch(`/api/games/${id}/addplayer`, { method: 'POST', body: JSON.stringify({ player: addName }) }); show(`Added ${addName}`, 'success'); setAddName(''); load(); }
+    catch (err) { show(err instanceof Error ? err.message : 'Error', 'error'); }
+  };
+
+  const handleRemovePlayer = async (name: string) => {
+    if (confirmRemove !== name) { setConfirmRemove(name); return; } // tap twice; window.confirm is blocked in some webviews/PWAs
+    setConfirmRemove(null);
+    try { await apiFetch(`/api/games/${id}/removeplayer`, { method: 'POST', body: JSON.stringify({ player: name }) }); show(`Removed ${name}`, 'default'); load(); }
+    catch (err) { show(err instanceof Error ? err.message : 'Error', 'error'); }
+  };
+
   const handleDelete = async () => {
     if (!window.confirm('Delete this event?')) return;
     try { await apiFetch(`/api/games/${id}/delete`, { method: 'POST', body: JSON.stringify({ username }) }); navigate('/events'); }
@@ -146,9 +168,9 @@ export default function EventDetail() {
   const isScheduled = status === 'scheduled';
   const isInProgress = status === 'in_progress';
   const isCompleted = status === 'completed';
-  const isCreator = (event.createdby ?? event.CreatedBy) === username;
+  const isCreator = (event.createdby ?? event.CreatedBy ?? '').toLowerCase() === (username ?? '').toLowerCase();
   const canRun = isCreator || isAdmin; // start/end the session and its games (the server checks the same)
-  const isJoined = players.some(p => (p.username ?? p.Username) === username);
+  const isJoined = players.some(p => (p.username ?? p.Username ?? '').toLowerCase() === (username ?? '').toLowerCase());
   const location = event.location ?? event.Location ?? '';
   const gameTime = event.gametime ?? event.GameTime ?? '';
   const sessionStartedAt = event.startedat ?? event.StartedAt;
@@ -232,8 +254,8 @@ export default function EventDetail() {
               const name = p.username ?? p.Username ?? '';
               const playerWins = completedSubGames.filter(sg => sg.team1score > sg.team2score ? sg.team1.includes(name) : sg.team2.includes(name)).length;
               const playerGames = completedSubGames.filter(sg => sg.team1.includes(name) || sg.team2.includes(name)).length;
-              const isMe = name === username;
-              const isHost = name === hostName;
+              const isMe = name.toLowerCase() === (username ?? '').toLowerCase();
+              const isHost = name.toLowerCase() === (hostName ?? '').toLowerCase();
               return (
                 <div key={idx} style={{ textAlign: 'center', flexShrink: 0, width: 68 }}>
                   <div style={{
@@ -246,6 +268,12 @@ export default function EventDetail() {
                     {isHost && <div style={{ position: 'absolute', top: -2, right: -2, width: 13, height: 13, borderRadius: '50%', background: 'var(--yellow)', border: '2px solid var(--gray-100)' }} />}
                   </div>
                   <div style={{ fontSize: 11, color: 'var(--charcoal)', marginTop: 5, whiteSpace: 'nowrap', overflow: 'hidden', textOverflow: 'ellipsis', fontWeight: 600 }}>{name}</div>
+                  {canRun && !isCompleted && (
+                    <button onClick={() => handleRemovePlayer(name)} aria-label={`Remove ${name} from this event`}
+                      style={{ fontSize: 11, minHeight: 28, padding: '0 6px', marginTop: 2, color: 'var(--danger)', background: 'none', border: 'none', cursor: 'pointer', fontWeight: 600 }}>
+                      {confirmRemove === name ? 'Tap again' : 'Remove'}
+                    </button>
+                  )}
                   {playerGames > 0 ? (
                     <div style={{ fontSize: 10, color: 'var(--gray-500)' }}>{playerWins}W {playerGames - playerWins}L</div>
                   ) : (
@@ -257,6 +285,17 @@ export default function EventDetail() {
           </div>
         )}
       </div>
+
+      {canRun && !isCompleted && (
+        <div style={{ display: 'flex', gap: 8, marginBottom: 20, flexWrap: 'wrap' }}>
+          <select aria-label="Add a player" value={addName} onChange={e => setAddName(e.target.value)} onFocus={loadUsers}
+            style={{ flex: '1 1 180px', minHeight: 44, padding: '0 10px', borderRadius: 'var(--radius-sm)', border: '1.5px solid var(--gray-300)' }}>
+            <option value="">Add a player…</option>
+            {allUsers.filter(u => !players.some(p => (p.username ?? p.Username ?? '').toLowerCase() === u.toLowerCase())).map(u => <option key={u} value={u}>{u}</option>)}
+          </select>
+          <button className="btn btn-primary btn-sm" style={{ minHeight: 44 }} disabled={!addName} onClick={handleAddPlayer}>Add</button>
+        </div>
+      )}
 
       {/* Stats bar */}
       {(isInProgress || isCompleted) && (

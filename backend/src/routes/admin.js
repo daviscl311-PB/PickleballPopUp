@@ -2,7 +2,7 @@ const express = require("express");
 const db = require("../db");
 const { requireAdmin } = require("../auth");
 const notify = require("../notify");
-const { AccountError, createAccount, removeAccount } = require("../accounts");
+const { AccountError, createAccount, removeAccount, cleanUsername } = require("../accounts");
 
 const router = express.Router();
 router.use(requireAdmin);
@@ -73,6 +73,22 @@ router.get("/players", async (_req, res) => {
 router.post("/players", async (req, res) => {
   try {
     res.status(201).json(await createAccount({ username: req.body.username, pin: req.body.pin, phoneNumber: req.body.phoneNumber }));
+  } catch (e) { fail(res, e); }
+});
+
+// Change a player's username, e.g. to fix capital letters. Their sign-in, history and hosted events follow the new name.
+router.put("/players/:uid", async (req, res) => {
+  try {
+    const uid = Number(req.params.uid);
+    const name = cleanUsername(req.body.username);
+    if (!Number.isInteger(uid)) return res.status(400).json({ error: "Bad player id" });
+    if (!name) return res.status(400).json({ error: "Username must be 1 to 30 characters" });
+    const { rows } = await db.query("SELECT Username AS username FROM Users WHERE UID = $1", [uid]);
+    if (!rows[0]) return res.status(404).json({ error: "No such player" });
+    if ((await db.query("SELECT 1 FROM Users WHERE LOWER(Username) = LOWER($1) AND UID <> $2", [name, uid])).rows.length) return res.status(409).json({ error: "Username already exists" });
+    await db.query("UPDATE Users SET Username = $1 WHERE UID = $2", [name, uid]);
+    await db.query("UPDATE Games SET CreatedBy = $1 WHERE LOWER(CreatedBy) = LOWER($2)", [name, rows[0].username]);
+    res.json({ username: name });
   } catch (e) { fail(res, e); }
 });
 

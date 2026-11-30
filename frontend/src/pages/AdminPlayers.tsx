@@ -17,6 +17,8 @@ export default function AdminPlayers() {
   const [phone, setPhone] = useState('');
   const [busy, setBusy] = useState(false);
   const [confirmUid, setConfirmUid] = useState<number | null>(null);
+  const [renameUid, setRenameUid] = useState<number | null>(null);
+  const [newName, setNewName] = useState('');
 
   const load = useCallback(async () => {
     try { setPlayers(await apiFetch<Player[]>('/api/admin/players')); }
@@ -44,6 +46,17 @@ export default function AdminPlayers() {
       setConfirmUid(null);
       await load();
     } catch (err) { show(err instanceof Error ? err.message : 'Could not remove the player', 'error'); }
+    finally { setBusy(false); }
+  };
+
+  const rename = async (p: Player) => {
+    setBusy(true);
+    try {
+      await apiFetch(`/api/admin/players/${p.uid}`, { method: 'PUT', body: JSON.stringify({ username: newName }) });
+      show(`Renamed ${p.username} to ${newName.trim()}`, 'success');
+      setRenameUid(null);
+      await load();
+    } catch (err) { show(err instanceof Error ? err.message : 'Could not rename the player', 'error'); }
     finally { setBusy(false); }
   };
 
@@ -75,11 +88,21 @@ export default function AdminPlayers() {
               <strong style={{ flex: '1 1 140px', overflowWrap: 'anywhere' }}>{p.username}</strong>
               {p.isadmin && <span className="badge badge-green">admin</span>}
               <span className={`badge ${p.smsoptin ? 'badge-green' : 'badge-gray'}`}>{p.smsoptin ? 'texts on' : 'texts off'}</span>
+              {renameUid !== p.uid && <button className="btn btn-secondary btn-sm" style={{ minHeight: 44 }} disabled={busy} onClick={() => { setRenameUid(p.uid); setNewName(p.username); }}>Rename</button>}
               {p.username.toLowerCase() !== me?.toLowerCase() && confirmUid !== p.uid && (
                 <button className="btn btn-danger btn-sm" style={{ minHeight: 44 }} disabled={busy} onClick={() => setConfirmUid(p.uid)}>Remove</button>
               )}
             </div>
             <div style={{ fontSize: 13, color: 'var(--gray-500)', marginTop: 2 }}>{last4(p.phone)} · {p.games} recorded {p.games === 1 ? 'game' : 'games'}</div>
+            {renameUid === p.uid && (
+              <div style={{ marginTop: 10 }}>
+                <LabeledInput label="New username" value={newName} onChange={setNewName} maxLength={30} autoComplete="off" />
+                <div style={{ display: 'flex', gap: 8, flexWrap: 'wrap' }}>
+                  <button className="btn btn-primary" style={{ minHeight: 44 }} disabled={busy || !newName.trim() || newName.trim() === p.username} onClick={() => rename(p)}>Save name</button>
+                  <button className="btn btn-secondary" style={{ minHeight: 44 }} onClick={() => setRenameUid(null)}>Cancel</button>
+                </div>
+              </div>
+            )}
             {confirmUid === p.uid && (
               <div role="alert" style={{ marginTop: 10, padding: 12, background: 'var(--danger-light)', borderRadius: 'var(--radius-md)', fontSize: 14 }}>
                 Remove <strong>{p.username}</strong> for good?{p.games > 0 && <> They are in <strong>{p.games}</strong> recorded {p.games === 1 ? 'game' : 'games'}; those results will change.</>} This can't be undone.
