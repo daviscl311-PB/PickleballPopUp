@@ -65,6 +65,12 @@ router.get("/users", async (req, res) => {
 /* LEADERBOARD */
 router.get("/leaderboard", async (req, res) => {
   try {
+    // Optional date range (venue dates, both ends included). Either end may be left out; with neither it is all time.
+    const isDate = (d) => /^\d{4}-\d{2}-\d{2}$/.test(d || "") && !Number.isNaN(Date.parse(d));
+    const from = isDate(req.query.from) ? req.query.from : null;
+    const to = isDate(req.query.to) ? req.query.to : null;
+    if (from && to && from > to) return res.status(400).json({ error: "The start date must be before the end date" });
+    const day = "(g.GameTime AT TIME ZONE 'UTC' AT TIME ZONE $1)::date";
     const { rows } = await db.query(`
       SELECT 
         Users.Username,
@@ -75,10 +81,12 @@ router.get("/leaderboard", async (req, res) => {
       JOIN SubGames sg ON sgp.SGID = sg.SGID
       JOIN Games g ON sg.GID = g.GID
       WHERE g.Status = 'completed'
+        AND ($2::date IS NULL OR ${day} >= $2::date)
+        AND ($3::date IS NULL OR ${day} <= $3::date)
       GROUP BY Users.UID, Users.Username
       HAVING COUNT(DISTINCT sgp.sgid) > 0
       ORDER BY wins DESC
-    `);
+    `, [venueTz(), from, to]);
     res.json(rows);
   } catch (e) {
     console.error(e);

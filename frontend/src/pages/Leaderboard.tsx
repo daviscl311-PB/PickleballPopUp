@@ -1,3 +1,4 @@
+import { useState } from 'react';
 import { useApi } from '../hooks/useApi';
 import { useAuth } from '../context/AuthContext';
 import type { LeaderboardEntry } from '../types';
@@ -15,7 +16,19 @@ const PODIUM_HEIGHT: Record<number, number> = { 1: 92, 2: 66, 3: 50 };
 const PODIUM_COLOR: Record<number, string> = { 1: 'var(--yellow)', 2: 'var(--gray-300)', 3: '#C98A5E' };
 const PODIUM_ORDER = [2, 1, 3];
 
-function exportCSV(players: RichEntry[]) {
+// 'YYYY-MM-DD' for a date on this device's calendar
+const ymd = (d: Date) => `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, '0')}-${String(d.getDate()).padStart(2, '0')}`;
+function presets(): { label: string; from: string; to: string }[] {
+  const now = new Date(), y = now.getFullYear(), m = now.getMonth();
+  return [
+    { label: 'All time', from: '', to: '' },
+    { label: 'This month', from: ymd(new Date(y, m, 1)), to: ymd(now) },
+    { label: 'Last month', from: ymd(new Date(y, m - 1, 1)), to: ymd(new Date(y, m, 0)) },
+    { label: 'This year', from: ymd(new Date(y, 0, 1)), to: ymd(now) },
+  ];
+}
+
+function exportCSV(players: RichEntry[], suffix: string) {
   const header = 'Rank,Player,Wins,Losses,Games,Win%';
   const rows = players.map((p, i) =>
     `${i + 1},${p.displayName},${p.totalW},${p.losses},${p.totalG},${p.winPct}%`
@@ -25,7 +38,7 @@ function exportCSV(players: RichEntry[]) {
   const url = URL.createObjectURL(blob);
   const a = document.createElement('a');
   a.href = url;
-  a.download = 'leaderboard.csv';
+  a.download = `leaderboard${suffix}.csv`;
   a.click();
   URL.revokeObjectURL(url);
 }
@@ -51,8 +64,13 @@ function PodiumSpot({ player, rank, isMe }: { player: RichEntry; rank: number; i
 }
 
 export default function Leaderboard() {
-  const { data: raw, loading, error } = useApi<LeaderboardEntry[]>('/api/games/leaderboard');
+  const [from, setFrom] = useState(''); // empty: no limit on that end
+  const [to, setTo] = useState('');
+  const backwards = !!from && !!to && from > to;
+  const query = new URLSearchParams(backwards ? {} : { ...(from && { from }), ...(to && { to }) }).toString();
+  const { data: raw, loading, error } = useApi<LeaderboardEntry[]>(`/api/games/leaderboard${query ? `?${query}` : ''}`);
   const { username } = useAuth();
+  const filtered = !!(from || to);
 
   const players: RichEntry[] = (raw ?? []).map(p => {
     const totalG = p.totalGames ?? p.totalgames ?? 0;
@@ -83,11 +101,23 @@ export default function Leaderboard() {
           <div className="page-subtitle">Ranked by win percentage</div>
         </div>
         {players.length > 0 && (
-          <button className="btn btn-secondary btn-sm" onClick={() => exportCSV(players)}>
+          <button className="btn btn-secondary btn-sm" onClick={() => exportCSV(players, filtered ? `_${from || 'start'}_to_${to || 'today'}` : '')}>
             <Download size={13} /> Export CSV
           </button>
         )}
       </div>
+
+      <div className="results-range">
+        <label>From <input type="date" className="settings-input" value={from} max={to || undefined} onChange={e => setFrom(e.target.value)} /></label>
+        <label>To <input type="date" className="settings-input" value={to} min={from || undefined} onChange={e => setTo(e.target.value)} /></label>
+        <div style={{ display: 'flex', gap: 6, flexWrap: 'wrap' }}>
+          {presets().map(p => {
+            const on = p.from === from && p.to === to;
+            return <button key={p.label} type="button" aria-pressed={on} className={`btn btn-sm ${on ? 'btn-primary' : 'btn-secondary'}`} style={{ minHeight: 44 }} onClick={() => { setFrom(p.from); setTo(p.to); }}>{p.label}</button>;
+          })}
+        </div>
+      </div>
+      {backwards && <div role="alert" style={{ color: 'var(--danger)', fontSize: 13, marginBottom: 12 }}>The start date must be before the end date.</div>}
 
       {me && myRank && (
         <div style={{ display: 'grid', gridTemplateColumns: 'repeat(4, 1fr)', gap: 12, marginBottom: 28 }}>
@@ -111,8 +141,8 @@ export default function Leaderboard() {
       {!loading && players.length === 0 && (
         <div className="empty-state">
           <div className="empty-icon"><Trophy size={40} color="var(--gray-300)" /></div>
-          <div className="empty-title">No stats yet</div>
-          <div>Complete an event with recorded games to see rankings!</div>
+          <div className="empty-title">{filtered ? 'No games in these dates' : 'No stats yet'}</div>
+          <div>{filtered ? 'Pick other dates, or choose All time.' : 'Complete an event with recorded games to see rankings!'}</div>
         </div>
       )}
 
@@ -127,7 +157,7 @@ export default function Leaderboard() {
 
       {restOfField.length > 0 && (
         <div className="card" style={{ overflow: 'hidden' }}>
-          <div style={{ display: 'grid', gridTemplateColumns: '44px 1fr 56px 56px 56px 90px', gap: 8, padding: '10px 20px', background: 'var(--gray-100)', fontSize: 11, fontWeight: 700, color: 'var(--gray-500)', textTransform: 'uppercase', letterSpacing: '0.05em' }}>
+          <div style={{ display: 'grid', gridTemplateColumns: '24px minmax(0, 1fr) repeat(3, 28px) 66px', gap: 6, padding: '10px 12px', background: 'var(--gray-100)', fontSize: 11, fontWeight: 700, color: 'var(--gray-500)', textTransform: 'uppercase', letterSpacing: '0.05em' }}>
             <div /><div>Player</div>
             <div style={{ textAlign: 'center' }}>W</div>
             <div style={{ textAlign: 'center' }}>L</div>
@@ -140,15 +170,15 @@ export default function Leaderboard() {
             const isMe = p.displayName === username;
             return (
               <div key={p.displayName} style={{
-                display: 'grid', gridTemplateColumns: '44px 1fr 56px 56px 56px 90px', gap: 8,
-                padding: '13px 20px', alignItems: 'center',
+                display: 'grid', gridTemplateColumns: '24px minmax(0, 1fr) repeat(3, 28px) 66px', gap: 6,
+                padding: '13px 12px', alignItems: 'center',
                 borderTop: idx > 0 ? '1px solid var(--line)' : 'none',
                 background: isMe ? 'var(--green-light)' : 'transparent',
               }}>
                 <div style={{ textAlign: 'center', fontSize: 13, fontWeight: 700, color: 'var(--gray-500)' }}>{rank}</div>
-                <div style={{ display: 'flex', alignItems: 'center', gap: 8 }}>
-                  <div className="avatar" style={{ width: 30, height: 30, fontSize: 11 }}>{p.displayName[0]?.toUpperCase()}</div>
-                  <span style={{ fontSize: 14, fontWeight: 600 }}>
+                <div style={{ display: 'flex', alignItems: 'center', gap: 8, minWidth: 0 }}>
+                  <div className="avatar" style={{ width: 30, height: 30, fontSize: 11, flexShrink: 0 }}>{p.displayName[0]?.toUpperCase()}</div>
+                  <span style={{ fontSize: 14, fontWeight: 600, minWidth: 0, overflowWrap: 'anywhere' }}>
                     {p.displayName}
                     {isMe && <span className="badge badge-green" style={{ marginLeft: 6, fontSize: 10 }}>You</span>}
                   </span>

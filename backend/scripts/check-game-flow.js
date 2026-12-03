@@ -44,6 +44,18 @@ const call = async (p, { method = "GET", body, token } = {}) => { if (process.en
   assert.equal((await call(`/api/games/${g.gid}/delete`, { method: "POST", token: tok[p2] })).status, 403);
   assert.equal((await call(`/api/games/${g.gid}/end`, { method: "POST", token: tok[host] })).status, 200);
   assert((await call("/api/games/leaderboard")).data.some((r) => r.username === host || r.Username === host), "leaderboard shows the player");
+  // leaderboard date range: both ends optional and included; outside the range the player is not listed
+  const listed = async (q) => (await call(`/api/games/leaderboard${q}`)).data.some((r) => r.username === host || r.Username === host);
+  const { parts, addDays } = require("../src/tz");
+  const today = parts().ymd; // venue date of the game just played (it was created for later today or tomorrow)
+  const from = addDays(today, -2), to = addDays(today, 2);
+  assert.equal(await listed(`?from=${from}&to=${to}`), true, "inside the range");
+  assert.equal(await listed(`?from=${from}`), true, "start only");
+  assert.equal(await listed(`?to=${to}`), true, "end only");
+  assert.equal(await listed(`?from=${addDays(today, 30)}`), false, "range after the game");
+  assert.equal(await listed(`?to=${addDays(today, -30)}`), false, "range before the game");
+  assert.equal(await listed(`?from=garbage`), true, "a malformed date is ignored");
+  assert.equal((await call(`/api/games/leaderboard?from=${to}&to=${from}`)).status, 400, "start after end is refused");
   // own settings work, wrong PIN lockout
   assert.equal((await call(`/api/users/${host}/settings`, { method: "PATCH", token: tok[host], body: { phoneNumber: `1556${run}0`, smsOptIn: true } })).status, 200); // unique per run: one phone per account
   // sign-up without ticking the text option must not opt the person in (carrier consent rule)
