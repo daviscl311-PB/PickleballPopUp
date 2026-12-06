@@ -5,7 +5,7 @@ import { useNotification } from '../hooks/useApi';
 interface Person { uid: number; username: string; confirmed?: boolean; late?: boolean }
 interface Week {
   roster: { uid: number; username: string; smsoptin: boolean }[];
-  weekStart: string; range: string; poll: { sentat: string; cutoffat: string } | null;
+  weekStart: string; range: string; poll: { sentat: string; cutoffat: string; nudgesentat: string | null } | null; summary: { sentat: string } | null;
   settings: Record<string, string>;
   days: Record<string, Person[]>; games: Record<string, { gid: number; time: string; location: string } | null>;
   none: Person[]; unclear: (Person & { raw: string })[]; noReply: { uid: number; username: string; smsoptin: boolean }[];
@@ -18,13 +18,22 @@ const dayDate = (week: string, d: number) => new Date(`${shift(week, d - 1)}T12:
 const hhmm = (iso: string) => new Date(iso).toLocaleTimeString('en-GB', { hour: '2-digit', minute: '2-digit', hour12: false });
 const stamp = (iso: string) => new Date(iso).toLocaleString([], { weekday: 'short', hour: 'numeric', minute: '2-digit' });
 
-const SETTING_FIELDS: { key: string; label: string; long?: boolean; help?: string }[] = [
-  { key: 'blast_time', label: 'Sunday blast time (venue time, 24h)', help: 'Example 14:00 for 2 PM' },
-  { key: 'cutoff_hours', label: 'Replies count for this many hours after the blast' },
+const WEEKDAYS = ['Sunday', 'Monday', 'Tuesday', 'Wednesday', 'Thursday', 'Friday', 'Saturday'];
+
+const SETTING_FIELDS: { key: string; label: string; long?: boolean; help?: string; day?: boolean }[] = [
+  { key: 'blast_day', label: 'Send the weekly question on', day: true },
+  { key: 'blast_time', label: 'Weekly question time (venue time, 24h)', help: 'Example 14:00 for 2 PM' },
+  { key: 'cutoff_day', label: 'Replies close on', day: true, help: 'The first time after the question goes out. Later replies still count but show as late.' },
+  { key: 'cutoff_time', label: 'Replies close at (24h)', help: 'Example 17:00 for 5 PM' },
+  { key: 'nudge_hours', label: 'Remind players who have not replied this many hours before replies close', help: 'Example 4 sends it at 1 PM when replies close at 5 PM' },
+  { key: 'summary_day', label: 'Send the weekly results text on', day: true },
+  { key: 'summary_time', label: 'Weekly results text time (24h)', help: 'Example 21:00 for 9 PM' },
   { key: 'default_time', label: 'Default game time (24h)', help: 'Example 18:00' },
   { key: 'default_location', label: 'Default location' },
   { key: 'reminder_hours', label: 'Send the reminder this many hours before the game' },
   { key: 'blast_text', label: 'Weekly question text', long: true, help: 'Use {range} for the week dates' },
+  { key: 'nudge_text', label: 'Reminder text (players who have not replied)', long: true, help: 'Use {range} and {cutoff} (when replies close)' },
+  { key: 'summary_text', label: 'Weekly results text', long: true, help: 'Use {range}, {top} (the top three), {you} (their own record) and {link}' },
   { key: 'confirm_text', label: 'Confirmation text', long: true, help: 'Use {days} and {link}' },
   { key: 'removed_text', label: 'Removed-from-schedule text', long: true, help: 'Use {days} and {link}' },
   { key: 'ack_days_text', label: 'Reply received (days)', long: true, help: 'Use {days}' },
@@ -78,6 +87,13 @@ export default function AdminWeek() {
 
   if (!week || !weekStart) return <div style={{ color: 'var(--gray-500)', marginTop: 16 }}>Loading...</div>;
   const autoOn = settings.blast_auto === '1';
+  const nudgeOn = settings.nudge_auto === '1';
+  const summaryOn = settings.summary_auto === '1';
+  // When the automatic reminder goes out: nudge_hours before replies close, but never within 2 hours of the question.
+  const nudgeAt = week.poll ? new Date(Math.max(new Date(week.poll.cutoffat).getTime() - (Number(settings.nudge_hours) || 0) * 3600e3, new Date(week.poll.sentat).getTime() + 2 * 3600e3)) : null;
+  const nudgeNote = !week.poll ? 'Goes out once the weekly question has been sent.'
+    : week.poll.nudgesentat ? `Sent ${stamp(week.poll.nudgesentat)}.`
+    : nudgeAt && nudgeAt < new Date(week.poll.cutoffat) ? `${nudgeOn ? 'Goes out' : 'Would go out'} ${stamp(nudgeAt.toISOString())}.` : 'Too close to the cutoff to send one.';
 
   return (
     <div>
@@ -98,8 +114,18 @@ export default function AdminWeek() {
         <label style={{ display: 'flex', alignItems: 'center', gap: 10, minHeight: 44, marginTop: 8, cursor: 'pointer' }}>
           <input type="checkbox" checked={autoOn} style={{ width: 20, height: 20, accentColor: 'var(--green)' }}
             onChange={e => act('/api/admin/week/settings', 'PUT', { blast_auto: e.target.checked ? '1' : '0' }, () => e.target.checked ? 'Automatic sending is on' : 'Automatic sending is off')} />
-          <span style={{ fontSize: 14 }}>Send it automatically every Sunday at {settings.blast_time}<br /><span style={{ fontSize: 12, color: 'var(--gray-500)' }}>{autoOn ? 'On: real texts go out by themselves.' : 'Off: nothing is sent until you click.'}</span></span>
+          <span style={{ fontSize: 14 }}>Send it automatically every {WEEKDAYS[Number(settings.blast_day)]} at {settings.blast_time}<br /><span style={{ fontSize: 12, color: 'var(--gray-500)' }}>{autoOn ? 'On: real texts go out by themselves.' : 'Off: nothing is sent until you click.'}</span></span>
         </label>
+        <div style={{ borderTop: '1px solid var(--line)', marginTop: 14, paddingTop: 12 }}>
+          <strong style={{ fontSize: 15 }}>Remind players who haven't replied</strong>
+          <p style={{ fontSize: 13, color: 'var(--gray-500)', margin: '4px 0 8px' }}>One text to players who haven't answered at all (not players who said None). {nudgeNote}</p>
+          <label style={{ display: 'flex', alignItems: 'center', gap: 10, minHeight: 44, cursor: 'pointer' }}>
+            <input type="checkbox" checked={nudgeOn} style={{ width: 20, height: 20, accentColor: 'var(--green)' }}
+              onChange={e => act('/api/admin/week/settings', 'PUT', { nudge_auto: e.target.checked ? '1' : '0' }, () => e.target.checked ? 'Automatic reminder is on' : 'Automatic reminder is off')} />
+            <span style={{ fontSize: 14 }}>Send the reminder automatically, {settings.nudge_hours} hours before replies close</span>
+          </label>
+          <div style={{ marginTop: 8 }}>{btn('Remind them now', () => act('/api/admin/week/nudge', 'POST', { weekStart }, r => r.alreadySent ? 'Just sent. Wait a couple of minutes to send again.' : `Reminder sent to ${r.sent} players`), !week.poll)}</div>
+        </div>
       </section>
 
       {/* 2. days */}
@@ -177,6 +203,19 @@ export default function AdminWeek() {
         <p style={{ fontSize: 14, marginTop: 6 }}><strong>No reply ({week.noReply.length}):</strong> {week.noReply.map(n => n.username).join(', ') || '-'}</p>
       </section>
 
+      <section className="card" style={card}>
+        <h2 style={{ fontSize: 17, fontWeight: 700, marginBottom: 4 }}>Weekly results text</h2>
+        <p style={{ fontSize: 13, color: 'var(--gray-500)', marginBottom: 12 }}>
+          Texts everyone who gets texts the week's top three, their own record and a link to the leaderboard for that week. {week.summary ? `Sent ${stamp(week.summary.sentat)}.` : 'Not sent for this week yet.'}
+        </p>
+        {btn("Send this week's results now", () => act('/api/admin/week/summary', 'POST', { weekStart }, r => r.noGames ? 'No finished games this week yet' : r.alreadySent ? 'Just sent. Wait a couple of minutes to send again.' : `Sent to ${r.sent} players`))}
+        <label style={{ display: 'flex', alignItems: 'center', gap: 10, minHeight: 44, marginTop: 8, cursor: 'pointer' }}>
+          <input type="checkbox" checked={summaryOn} style={{ width: 20, height: 20, accentColor: 'var(--green)' }}
+            onChange={e => act('/api/admin/week/settings', 'PUT', { summary_auto: e.target.checked ? '1' : '0' }, () => e.target.checked ? 'Automatic results text is on' : 'Automatic results text is off')} />
+          <span style={{ fontSize: 14 }}>Send it automatically every {WEEKDAYS[Number(settings.summary_day)]} at {settings.summary_time}<br /><span style={{ fontSize: 12, color: 'var(--gray-500)' }}>{summaryOn ? 'On: real texts go out by themselves.' : 'Off: nothing is sent until you click.'}</span></span>
+        </label>
+      </section>
+
       {/* settings */}
       <details className="card" style={card}>
         <summary style={{ fontWeight: 700, cursor: 'pointer', minHeight: 24 }}>Message wording and timing</summary>
@@ -184,7 +223,11 @@ export default function AdminWeek() {
           {SETTING_FIELDS.map(f => (
             <div key={f.key} style={{ marginBottom: 12 }}>
               <label htmlFor={`s-${f.key}`} style={label}>{f.label}</label>
-              {f.long
+              {f.day
+                ? <select id={`s-${f.key}`} className="settings-input" style={{ minHeight: 44 }} value={settings[f.key] ?? '0'} onChange={e => setSettings({ ...settings, [f.key]: e.target.value })}>
+                    {WEEKDAYS.map((n, i) => <option key={n} value={String(i)}>{n}</option>)}
+                  </select>
+                : f.long
                 ? <textarea id={`s-${f.key}`} className="settings-input" rows={2} value={settings[f.key] ?? ''} onChange={e => setSettings({ ...settings, [f.key]: e.target.value })} />
                 : <input id={`s-${f.key}`} className="settings-input" value={settings[f.key] ?? ''} onChange={e => setSettings({ ...settings, [f.key]: e.target.value })} />}
               {f.help && <div style={{ fontSize: 12, color: 'var(--gray-500)', marginTop: 4 }}>{f.help}</div>}

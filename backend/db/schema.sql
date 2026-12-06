@@ -129,6 +129,13 @@ CREATE TABLE IF NOT EXISTS Availability (
 );
 
 -- A confirmed day becomes a normal event, so reminders, the calendar and scorekeeping all work on it.
+-- Reminder to players who have not answered the weekly question (sent once, shortly before the cutoff).
+ALTER TABLE WeeklyPolls ADD COLUMN IF NOT EXISTS NudgeSentAt TIMESTAMP;
+-- The weekly results text: one row per week, so it goes out once.
+CREATE TABLE IF NOT EXISTS WeeklySummaries (
+    WeekStart DATE PRIMARY KEY,           -- the Monday of the week the results are for
+    SentAt TIMESTAMP NOT NULL DEFAULT NOW()
+);
 ALTER TABLE Games ADD COLUMN IF NOT EXISTS PollWeek DATE;
 ALTER TABLE Games ADD COLUMN IF NOT EXISTS PollDay SMALLINT;
 

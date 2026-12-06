@@ -119,7 +119,7 @@ const cleanup = async () => {
 
   // 8b. settings are validated: a bad time is refused instead of silently stopping the Sunday send
   assert.equal((await call("/api/admin/week/settings", { method: "PUT", token, body: { blast_time: "2pm" } })).status, 400);
-  assert.equal((await call("/api/admin/week/settings", { method: "PUT", token, body: { cutoff_hours: "soon" } })).status, 400);
+  assert.equal((await call("/api/admin/week/settings", { method: "PUT", token, body: { cutoff_time: "soon" } })).status, 400);
 
   // 9. settings round-trip, and the automatic blast stays off unless switched on
   assert.equal((await call("/api/admin/week/settings", { token })).data.blast_auto, "0");

@@ -1,4 +1,5 @@
 import { useState } from 'react';
+import { useSearchParams } from 'react-router-dom';
 import { useApi } from '../hooks/useApi';
 import { useAuth } from '../context/AuthContext';
 import type { LeaderboardEntry } from '../types';
@@ -64,8 +65,11 @@ function PodiumSpot({ player, rank, isMe }: { player: RichEntry; rank: number; i
 }
 
 export default function Leaderboard() {
-  const [from, setFrom] = useState(''); // empty: no limit on that end
-  const [to, setTo] = useState('');
+  // The weekly results text links here with ?from=&to= (venue dates), so the page opens on that week.
+  const [params] = useSearchParams();
+  const fromUrl = (k: string) => (/^\d{4}-\d{2}-\d{2}$/.test(params.get(k) ?? '') ? params.get(k)! : '');
+  const [from, setFrom] = useState(() => fromUrl('from')); // empty: no limit on that end
+  const [to, setTo] = useState(() => fromUrl('to'));
   const backwards = !!from && !!to && from > to;
   const query = new URLSearchParams(backwards ? {} : { ...(from && { from }), ...(to && { to }) }).toString();
   const { data: raw, loading, error } = useApi<LeaderboardEntry[]>(`/api/games/leaderboard${query ? `?${query}` : ''}`);

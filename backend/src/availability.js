@@ -2,7 +2,7 @@ const db = require("./db");
 const { sendSmsToUser, log } = require("./sms");
 const { parseDays, dayList } = require("./days");
 const { getSettings, fill } = require("./settings");
-const { parts, addDays, weekStartFor, zonedToUtc } = require("./tz");
+const { parts, addDays, weekStartFor, zonedToUtc, venueTz } = require("./tz");
 
 const DAYS = [1, 2, 3, 4, 5];
 const toList = (s) => (s ? s.split(",").map(Number) : []);
@@ -12,18 +12,35 @@ const range = (weekStart) => {
   const f = (ymd) => new Date(`${ymd}T12:00:00Z`).toLocaleDateString("en-US", { month: "short", day: "numeric", timeZone: "UTC" });
   return `${f(weekStart)} - ${f(addDays(weekStart, 4))}`;
 };
+// Venue-time label for a moment, like "Sun 5:00 PM".
+const stamp = (date) => date.toLocaleString("en-US", { timeZone: venueTz(), weekday: "short", hour: "numeric", minute: "2-digit" });
+const weekdayOf = (ymd) => new Date(`${ymd}T12:00:00Z`).getUTCDay(); // 0 = Sunday
+// The Monday after a day: the week a blast on that day asks about (Sunday -> tomorrow, Saturday -> in two days).
+const nextMonday = (ymd) => addDays(ymd, ((8 - weekdayOf(ymd)) % 7) || 7);
+// First cutoff_day at cutoff_time after the blast. A manual blast sent long after that moment (more than 4 days to the next one)
+// gets a 6-hour window instead of a cutoff a week away.
+function cutoffAfter(sentAt, s) {
+  const start = parts(sentAt).ymd;
+  for (let i = 0; i <= 7; i++) {
+    const ymd = addDays(start, i);
+    if (weekdayOf(ymd) !== Number(s.cutoff_day)) continue;
+    const at = zonedToUtc(ymd, s.cutoff_time);
+    if (at > sentAt) return at.getTime() - sentAt.getTime() > 4 * 24 * 3600e3 ? new Date(sentAt.getTime() + 6 * 3600e3) : at;
+  }
+  return new Date(sentAt.getTime() + 6 * 3600e3);
+}
 const textable = `SELECT UID AS uid, Username AS username, PhoneNumber AS phonenumber, SmsOptIn AS smsoptin FROM Users WHERE SmsOptIn = TRUE AND PhoneNumber IS NOT NULL`;
 
 /* ---------- Sunday blast ---------- */
 
 // Texts every opted-in player the weekly question. One poll per week: the row is claimed first, so a restart
 // or a second tick can never send it twice.
-async function sendBlast(weekStart) {
+async function sendBlast(weekStart, now = new Date()) {
   const s = await getSettings();
-  const sentAt = new Date();
+  const sentAt = now;
   const { rows } = await db.query(
     "INSERT INTO WeeklyPolls (WeekStart, SentAt, CutoffAt) VALUES ($1, $2, $3) ON CONFLICT DO NOTHING RETURNING WeekStart",
-    [weekStart, sentAt, new Date(sentAt.getTime() + Number(s.cutoff_hours) * 3600e3)]
+    [weekStart, sentAt, cutoffAfter(sentAt, s)]
   );
   if (!rows.length) return { alreadySent: true, sent: 0 };
   const { rows: users } = await db.query(textable);
@@ -32,14 +49,40 @@ async function sendBlast(weekStart) {
   return { alreadySent: false, sent: users.length };
 }
 
-// Runs every minute. Sunday after blast_time, and only when the admin switched automatic sending on.
-async function tick() {
+// Texts the players who have not answered the weekly question yet (no reply of any kind, "None" and unreadable ones count as answers).
+// Once per poll: the row is claimed first. force (the admin's button) may send again after 2 minutes.
+async function nudge(weekStart, now = new Date(), { force = false } = {}) {
   const s = await getSettings();
-  if (s.blast_auto !== "1") return;
-  const p = parts();
+  const claimed = await db.query(
+    `UPDATE WeeklyPolls SET NudgeSentAt = $2::timestamp
+     WHERE WeekStart = $1 AND (NudgeSentAt IS NULL OR ($3::boolean AND NudgeSentAt < $2::timestamp - INTERVAL '2 minutes'))
+     RETURNING CutoffAt AS cutoffat`,
+    [weekStart, now, force]
+  );
+  if (!claimed.rows.length) return { alreadySent: true, sent: 0 };
+  const { rows: users } = await db.query(`${textable} AND UID NOT IN (SELECT UID FROM Availability WHERE WeekStart = $1)`, [weekStart]);
+  const text = fill(s.nudge_text, { range: range(weekStart), cutoff: stamp(new Date(claimed.rows[0].cutoffat)) });
+  for (const u of users) await sendSmsToUser(u, text, { kind: "week_nudge" });
+  return { alreadySent: false, sent: users.length };
+}
+
+// Runs every minute: the blast on blast_day after blast_time, and the reminder to non-responders shortly before the cutoff.
+// Each only when the admin switched it on. `now` is a parameter so the checks can pretend it is another day.
+async function tick(now = new Date()) {
+  const s = await getSettings();
+  const p = parts(now);
   const [h, m] = s.blast_time.split(":").map(Number);
-  if (p.dow !== 0 || p.h * 60 + p.min < h * 60 + m) return;
-  await sendBlast(addDays(p.ymd, 1));
+  if (s.blast_auto === "1" && p.dow === Number(s.blast_day) && p.h * 60 + p.min >= h * 60 + m) await sendBlast(nextMonday(p.ymd), now);
+  if (s.nudge_auto === "1") {
+    // Due from nudge_hours before the cutoff, but never within 2 hours of the blast (a late manual blast should not be nagged at once).
+    const { rows } = await db.query(
+      `SELECT WeekStart AS weekstart FROM WeeklyPolls
+       WHERE NudgeSentAt IS NULL AND CutoffAt > $1::timestamp
+         AND GREATEST(CutoffAt - ($2::numeric * INTERVAL '1 hour'), SentAt + INTERVAL '2 hours') <= $1::timestamp`,
+      [now, Number(s.nudge_hours) || 0]
+    );
+    for (const r of rows) await nudge(r.weekstart, now);
+  }
 }
 
 /* ---------- replies ---------- */
@@ -80,7 +123,8 @@ async function handleReply(user, text) {
 /* ---------- admin dashboard ---------- */
 
 async function getWeek(weekStart) {
-  const { rows: pollRows } = await db.query("SELECT SentAt AS sentat, CutoffAt AS cutoffat FROM WeeklyPolls WHERE WeekStart = $1", [weekStart]);
+  const { rows: pollRows } = await db.query("SELECT SentAt AS sentat, CutoffAt AS cutoffat, NudgeSentAt AS nudgesentat FROM WeeklyPolls WHERE WeekStart = $1", [weekStart]);
+  const { rows: sumRows } = await db.query("SELECT SentAt AS sentat FROM WeeklySummaries WHERE WeekStart = $1", [weekStart]);
   const { rows: av } = await db.query(
     `SELECT Availability.UID AS uid, Users.Username AS username, Days AS days, Status AS status, Raw AS raw, Late AS late
      FROM Availability JOIN Users ON Users.UID = Availability.UID WHERE WeekStart = $1 ORDER BY Users.Username`,
@@ -106,7 +150,7 @@ async function getWeek(weekStart) {
   const { rows: roster } = await db.query("SELECT UID AS uid, Username AS username, SmsOptIn AS smsoptin FROM Users ORDER BY LOWER(Username)");
   const s = await getSettings();
   return {
-    roster, weekStart, range: range(weekStart), poll: pollRows[0] || null, settings: s, days,
+    roster, weekStart, range: range(weekStart), poll: pollRows[0] || null, summary: sumRows[0] || null, settings: s, days,
     games: Object.fromEntries(DAYS.map((d) => { const g = games.find((x) => x.day === d); return [d, g ? { gid: g.gid, time: g.gametime, location: g.location } : null]; })),
     none: av.filter((a) => a.status === "none").map((a) => ({ uid: a.uid, username: a.username, late: a.late })),
     unclear: av.filter((a) => a.status === "unclear").map((a) => ({ uid: a.uid, username: a.username, raw: a.raw })),
@@ -217,4 +261,4 @@ async function getSchedule(weekStart, viewerUid) {
   return { weekStart, range: range(weekStart), days: Object.values(byDay) };
 }
 
-module.exports = { sendBlast, tick, handleReply, getWeek, setDays, confirmWeek, getSchedule, weekStartFor, openPoll, saveAvailability, parts };
+module.exports = { sendBlast, nudge, nextMonday, cutoffAfter, stamp, range, link, tick, handleReply, getWeek, setDays, confirmWeek, getSchedule, weekStartFor, openPoll, saveAvailability, parts };

@@ -7,6 +7,7 @@ const usersRouter = require("./src/routes/users");
 const adminRouter = require("./src/routes/admin");
 const notify = require("./src/notify");
 const availability = require("./src/availability");
+const summary = require("./src/summary");
 const week = require("./src/routes/week");
 const fs = require("fs");
 const path = require("path");
@@ -75,6 +76,7 @@ async function start() {
     notify.sendDueInvites().catch((e) => console.error("invites:", e.message));
     notify.sendDueReminders().catch((e) => console.error("reminders:", e.message));
     availability.tick().catch((e) => console.error("weekly blast:", e.message));
+    summary.tick().catch((e) => console.error("weekly results text:", e.message));
   }, 60 * 1000);
   app.listen(PORT, () => console.log(`Server on ${PORT}`));
 }
