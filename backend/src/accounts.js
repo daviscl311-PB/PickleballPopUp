@@ -45,6 +45,13 @@ async function createAccount({ username, pin, phoneNumber, smsOptIn = false }) {
   return { uid: rows[0].uid, username: rows[0].username };
 }
 
+// Sets a new PIN. The player's other sign-ins end, so whoever knew the old PIN is signed out.
+async function setPin(uid, pin) {
+  if (!validPin(pin)) throw new AccountError(400, "PIN must be exactly 4 digits");
+  await db.query("UPDATE Users SET PinHash = $2 WHERE UID = $1", [uid, await bcrypt.hash(String(pin), 12)]);
+  await db.query("DELETE FROM Sessions WHERE UID = $1", [uid]);
+}
+
 // Removes the player and everything of theirs. Finished games they played lose them as a player, so their results change.
 async function removeAccount(uid) {
   await db.query("DELETE FROM GamePlayers WHERE UID = $1", [uid]);
@@ -54,4 +61,4 @@ async function removeAccount(uid) {
   await db.query("DELETE FROM Users WHERE UID = $1", [uid]);
 }
 
-module.exports = { cleanUsername, validPin, normalizePhoneNumber, validPhoneNumber, AccountError, createAccount, removeAccount };
+module.exports = { cleanUsername, validPin, normalizePhoneNumber, validPhoneNumber, AccountError, createAccount, setPin, removeAccount };

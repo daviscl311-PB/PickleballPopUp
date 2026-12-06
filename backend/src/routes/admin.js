@@ -2,7 +2,7 @@ const express = require("express");
 const db = require("../db");
 const { requireAdmin } = require("../auth");
 const notify = require("../notify");
-const { AccountError, createAccount, removeAccount, cleanUsername } = require("../accounts");
+const { AccountError, createAccount, setPin, removeAccount, cleanUsername } = require("../accounts");
 
 const router = express.Router();
 router.use(requireAdmin);
@@ -89,6 +89,32 @@ router.put("/players/:uid", async (req, res) => {
     await db.query("UPDATE Users SET Username = $1 WHERE UID = $2", [name, uid]);
     await db.query("UPDATE Games SET CreatedBy = $1 WHERE LOWER(CreatedBy) = LOWER($2)", [name, rows[0].username]);
     res.json({ username: name });
+  } catch (e) { fail(res, e); }
+});
+
+// New PIN for a player who forgot theirs. Ends their sign-ins (not the admin's own, when it is their own PIN).
+router.post("/players/:uid/pin", async (req, res) => {
+  try {
+    const uid = Number(req.params.uid);
+    if (!Number.isInteger(uid)) return res.status(400).json({ error: "Bad player id" });
+    const { rows } = await db.query("SELECT Username AS username FROM Users WHERE UID = $1", [uid]);
+    if (!rows[0]) return res.status(404).json({ error: "No such player" });
+    const keep = uid === req.user.uid ? req.get("authorization").replace(/^Bearer /, "") : null;
+    await setPin(uid, req.body.pin);
+    if (keep) await db.query("INSERT INTO Sessions (Token, UID) VALUES ($1, $2) ON CONFLICT DO NOTHING", [keep, uid]);
+    res.json({ username: rows[0].username });
+  } catch (e) { fail(res, e); }
+});
+
+// Make a player an admin, or take it away. Not for yourself, so the last admin can never lock everyone out.
+router.post("/players/:uid/admin", async (req, res) => {
+  try {
+    const uid = Number(req.params.uid);
+    if (!Number.isInteger(uid) || typeof req.body.isAdmin !== "boolean") return res.status(400).json({ error: "Bad request" });
+    if (uid === req.user.uid) return res.status(400).json({ error: "You can't change your own admin access." });
+    const { rows } = await db.query("UPDATE Users SET IsAdmin = $2 WHERE UID = $1 RETURNING Username AS username", [uid, req.body.isAdmin]);
+    if (!rows[0]) return res.status(404).json({ error: "No such player" });
+    res.json({ username: rows[0].username, isAdmin: req.body.isAdmin });
   } catch (e) { fail(res, e); }
 });
 

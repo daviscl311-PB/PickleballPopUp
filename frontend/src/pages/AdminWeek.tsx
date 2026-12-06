@@ -5,7 +5,7 @@ import { useNotification } from '../hooks/useApi';
 interface Person { uid: number; username: string; confirmed?: boolean; late?: boolean }
 interface Week {
   roster: { uid: number; username: string; smsoptin: boolean }[];
-  weekStart: string; range: string; poll: { sentat: string; cutoffat: string; nudgesentat: string | null } | null; summary: { sentat: string } | null;
+  weekStart: string; range: string; poll: { sentat: string; cutoffat: string; nudgesentat: string | null } | null; nextBlast: { at: string; weekStart: string } | null; summary: { sentat: string } | null;
   settings: Record<string, string>;
   days: Record<string, Person[]>; games: Record<string, { gid: number; time: string; location: string } | null>;
   none: Person[]; unclear: (Person & { raw: string })[]; noReply: { uid: number; username: string; smsoptin: boolean }[];
@@ -16,6 +16,8 @@ const SHORT = ['', 'M', 'T', 'W', 'Th', 'F'];
 const shift = (ymd: string, n: number) => new Date(Date.UTC(+ymd.slice(0, 4), +ymd.slice(5, 7) - 1, +ymd.slice(8) + n)).toISOString().slice(0, 10);
 const dayDate = (week: string, d: number) => new Date(`${shift(week, d - 1)}T12:00:00Z`).toLocaleDateString('en-US', { month: 'short', day: 'numeric', timeZone: 'UTC' });
 const hhmm = (iso: string) => new Date(iso).toLocaleTimeString('en-GB', { hour: '2-digit', minute: '2-digit', hour12: false });
+const t12 = (hhmm: string) => { const [h, m] = hhmm.split(':').map(Number); return `${h % 12 || 12}:${String(m).padStart(2, '0')} ${h < 12 ? 'AM' : 'PM'}`; };
+const stampDate = (iso: string) => new Date(iso).toLocaleString([], { weekday: 'short', month: 'short', day: 'numeric', hour: 'numeric', minute: '2-digit' });
 const stamp = (iso: string) => new Date(iso).toLocaleString([], { weekday: 'short', hour: 'numeric', minute: '2-digit' });
 
 const WEEKDAYS = ['Sunday', 'Monday', 'Tuesday', 'Wednesday', 'Thursday', 'Friday', 'Saturday'];
@@ -55,6 +57,8 @@ export default function AdminWeek() {
   const [added, setAdded] = useState<Record<number, Person[]>>({}); // players picked by hand for a day (a substitute)
   const [simText, setSimText] = useState('M W F');
   const [busy, setBusy] = useState(false);
+  const [msg, setMsg] = useState<Record<number, string>>({}); // one-off text to a day's players
+  const [armed, setArmed] = useState<number | null>(null); // the day whose Send button was pressed once
 
   const load = useCallback(async (ws?: string | null) => {
     try {
@@ -82,6 +86,12 @@ export default function AdminWeek() {
   const btn = (label: string, onClick: () => void, disabled = false, primary = false) => (
     <button className={`btn btn-block ${primary ? 'btn-primary' : 'btn-secondary'}`} style={{ minHeight: 44, justifyContent: 'center' }} disabled={disabled || busy} onClick={onClick}>{label}</button>
   );
+  const sendDay = async (d: number) => {
+    if (armed !== d) { setArmed(d); return; } // a second press sends, so a stray tap cannot text people
+    setArmed(null);
+    await act('/api/admin/week/message', 'POST', { weekStart, day: d, text: msg[d] ?? '' },
+      r => r.alreadySent ? 'That exact text was just sent.' : `Sent to ${r.sent} ${r.sent === 1 ? 'player' : 'players'}.${r.skipped.length ? ` Texts are off for ${r.skipped.join(', ')}: tell them yourself.` : ''}`, false);
+  };
   const label = { display: 'block', fontSize: 13, fontWeight: 700, color: 'var(--gray-700)', marginBottom: 6 } as const;
   const card = { padding: 16, marginTop: 16 } as const;
 
@@ -116,6 +126,7 @@ export default function AdminWeek() {
             onChange={e => act('/api/admin/week/settings', 'PUT', { blast_auto: e.target.checked ? '1' : '0' }, () => e.target.checked ? 'Automatic sending is on' : 'Automatic sending is off')} />
           <span style={{ fontSize: 14 }}>Send it automatically every {WEEKDAYS[Number(settings.blast_day)]} at {settings.blast_time}<br /><span style={{ fontSize: 12, color: 'var(--gray-500)' }}>{autoOn ? 'On: real texts go out by themselves.' : 'Off: nothing is sent until you click.'}</span></span>
         </label>
+        {week.nextBlast && <p style={{ fontSize: 13, color: 'var(--gray-700)', margin: '0 0 4px 30px' }}>{autoOn ? 'The next question goes out' : 'If you tick this, the next question goes out'} <strong>{stampDate(week.nextBlast.at)}</strong> and asks about the week of {dayDate(week.nextBlast.weekStart, 1)}.</p>}
         <div style={{ borderTop: '1px solid var(--line)', marginTop: 14, paddingTop: 12 }}>
           <strong style={{ fontSize: 15 }}>Remind players who haven't replied</strong>
           <p style={{ fontSize: 13, color: 'var(--gray-500)', margin: '4px 0 8px' }}>One text to players who haven't answered at all (not players who said None). {nudgeNote}</p>
@@ -165,6 +176,26 @@ export default function AdminWeek() {
                 <div style={{ flex: '1 1 110px' }}><label htmlFor={`t${d}`} style={label}>Time</label><input id={`t${d}`} className="settings-input" type="time" value={times[d] ?? ''} onChange={e => setTimes({ ...times, [d]: e.target.value })} /></div>
                 <div style={{ flex: '2 1 160px' }}><label htmlFor={`l${d}`} style={label}>Location</label><input id={`l${d}`} className="settings-input" value={places[d] ?? ''} onChange={e => setPlaces({ ...places, [d]: e.target.value })} /></div>
               </div>
+              {week.games[d] && (() => {
+                const n = (week.days[d] ?? []).filter(p => p.confirmed).length;
+                const text = msg[d] ?? '';
+                const when = `${DAY_NAMES[d]} ${dayDate(weekStart, d)}`;
+                const preset = (label: string, t: string) => <button type="button" className="btn btn-secondary btn-sm" style={{ minHeight: 44 }} onClick={() => { setMsg({ ...msg, [d]: t }); setArmed(null); }}>{label}</button>;
+                return (
+                  <details style={{ marginTop: 10 }}>
+                    <summary style={{ fontWeight: 600, cursor: 'pointer', minHeight: 44, display: 'flex', alignItems: 'center' }}>Message this day's players</summary>
+                    <p style={{ fontSize: 13, color: 'var(--gray-500)', margin: '0 0 8px' }}>One text to the {n} {n === 1 ? 'player' : 'players'} picked for {when}. If you changed the time or place, confirm the schedule above first.</p>
+                    <div style={{ display: 'flex', gap: 6, flexWrap: 'wrap', marginBottom: 8 }}>
+                      {preset('Cancelled', `Update: ${when} is cancelled. Sorry for the change.`)}
+                      {preset('Time or place changed', `Update: ${when} is now at ${t12(times[d] ?? '18:00')} at ${places[d] ?? 'court 1'}.`)}
+                    </div>
+                    <label htmlFor={`m${d}`} style={label}>Message</label>
+                    <textarea id={`m${d}`} className="settings-input" rows={3} maxLength={280} value={text} onChange={e => { setMsg({ ...msg, [d]: e.target.value }); setArmed(null); }} placeholder="Write the update" />
+                    <div style={{ fontSize: 12, color: 'var(--gray-500)', margin: '4px 0 8px' }}>{text.length}/280. "BARnBoy Group:" and "Reply STOP to opt out." are added for you.</div>
+                    {btn(armed === d ? `Tap again to text ${n} ${n === 1 ? 'player' : 'players'}` : `Send to ${n} ${n === 1 ? 'player' : 'players'}`, () => sendDay(d), !text.trim() || n === 0, armed === d)}
+                  </details>
+                );
+              })()}
             </div>
           );
         })}

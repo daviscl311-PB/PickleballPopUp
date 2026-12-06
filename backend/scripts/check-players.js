@@ -103,6 +103,51 @@ const cleanup = async () => {
   assert(!(await call("/api/admin/players", { token })).data.some((p) => p.uid === newUid), "removed player is gone");
   assert.equal((await call("/api/users/login", { method: "POST", body: { username: `pl_${run}_new`, pin: "1357" } })).status, 401, "and cannot sign in");
 
+  // 7b. a new PIN for a player who forgot theirs, and admin access given or taken away
+  const loginB = (pin) => call("/api/users/login", { method: "POST", body: { username: b, pin } });
+  const tokB = (await loginB("4821")).data.token;
+  assert.equal((await call(`/api/admin/players/${uid[b]}/pin`, { method: "POST", token: player, body: { pin: "9753" } })).status, 403, "a player cannot reset PINs");
+  assert.equal((await call(`/api/admin/players/${uid[b]}/pin`, { method: "POST", token, body: { pin: "12" } })).status, 400, "the PIN must be 4 digits");
+  assert.equal((await call(`/api/admin/players/999999/pin`, { method: "POST", token, body: { pin: "9753" } })).status, 404);
+  assert.equal((await call(`/api/admin/players/${uid[b]}/pin`, { method: "POST", token, body: { pin: "9753" } })).status, 200);
+  assert.equal((await loginB("4821")).status, 401, "the old PIN no longer works");
+  assert.equal((await loginB("9753")).status, 200, "the new PIN works");
+  assert.equal((await call(`/api/users/${b}`, { token: tokB })).status, 401, "their old sign-in ended");
+  assert.equal((await call(`/api/admin/players/${uid[adminName]}/pin`, { method: "POST", token, body: { pin: "4821" } })).status, 200);
+  assert.equal((await call("/api/admin/players", { token })).status, 200, "an admin resetting their own PIN stays signed in");
+  const tokB2 = (await loginB("9753")).data.token;
+  assert.equal((await call("/api/admin/players", { token: tokB2 })).status, 403, "not an admin yet");
+  assert.equal((await call(`/api/admin/players/${uid[b]}/admin`, { method: "POST", token: player, body: { isAdmin: true } })).status, 403, "a player cannot make admins");
+  assert.equal((await call(`/api/admin/players/${uid[adminName]}/admin`, { method: "POST", token, body: { isAdmin: false } })).status, 400, "you cannot change your own admin access");
+  assert.equal((await call(`/api/admin/players/${uid[b]}/admin`, { method: "POST", token, body: { isAdmin: "yes" } })).status, 400);
+  assert.equal((await call(`/api/admin/players/${uid[b]}/admin`, { method: "POST", token, body: { isAdmin: true } })).status, 200);
+  assert.equal((await call("/api/admin/players", { token: tokB2 })).status, 200, "now an admin");
+  assert.equal((await call(`/api/admin/players/${uid[b]}/admin`, { method: "POST", token, body: { isAdmin: false } })).status, 200);
+  assert.equal((await call("/api/admin/players", { token: tokB2 })).status, 403, "and no longer");
+
+  // 7c. a one-off text to the players picked for a day
+  await db.query("UPDATE Users SET SmsOptIn = FALSE WHERE UID = $1", [uid[b]]);
+  const msg = (body) => call("/api/admin/week/message", { method: "POST", token, body: { weekStart: WEEK, ...body } });
+  assert.equal((await call("/api/admin/week/message", { method: "POST", token: player, body: { weekStart: WEEK, day: 4, text: "hi" } })).status, 403);
+  assert.equal((await msg({ day: 6, text: "hi" })).status, 400, "only Monday to Friday");
+  assert.equal((await msg({ day: 4, text: "   " })).status, 400, "an empty message");
+  assert.equal((await msg({ day: 4, text: "x".repeat(281) })).status, 400, "too long");
+  assert.equal((await msg({ day: 1, text: "hi" })).status, 400, "a day with no event yet");
+  const m1 = await msg({ day: 4, text: "Rain tonight, see you Friday." });
+  assert.equal(m1.status, 200, JSON.stringify(m1.data));
+  assert(m1.data.text.startsWith("BARnBoy Group: Rain tonight") && m1.data.text.endsWith("Reply STOP to opt out."), "brand name and opt-out line are added: " + m1.data.text);
+  assert.deepEqual(m1.data.skipped, [b], "the picked player with texts off is listed, so the admin can tell them");
+  assert.equal(m1.data.sent, 1);
+  assert.equal((await msg({ day: 4, text: "Rain tonight, see you Friday." })).data.alreadySent, true, "a double tap sends once");
+  const out = (await call("/api/admin/outbox", { token })).data.filter((m) => m.kind === "week_message" && m.direction === "out" && m.status === "dry_run" && [a, b].includes(m.username));
+  assert.deepEqual(out.map((m) => m.username), [a], "only the picked player with texts on was texted");
+  const own = await msg({ day: 4, text: "BARnBoy Group: custom text. Reply STOP to stop." });
+  assert.equal(own.data.text, "BARnBoy Group: custom text. Reply STOP to stop.", "nothing added twice");
+
+  // 7d. the next automatic weekly question is shown
+  const nb = (await week()).nextBlast;
+  assert(nb && new Date(nb.at) > new Date() && /^\d{4}-\d{2}-\d{2}$/.test(nb.weekStart), "the admin page can say when the next question goes out");
+
   // 8. public pages: the leaderboard and results load with no sign-in
   assert.equal((await call("/api/games/leaderboard")).status, 200);
   assert.equal((await call("/api/games/results")).status, 200);

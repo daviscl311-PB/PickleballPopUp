@@ -85,6 +85,21 @@ async function tick(now = new Date()) {
   }
 }
 
+// The next automatic weekly question: the next blast_day at blast_time, skipping a week whose question was already sent.
+async function nextBlast(s, now = new Date()) {
+  const start = parts(now).ymd;
+  for (let i = 0; i <= 21; i++) {
+    const ymd = addDays(start, i);
+    if (weekdayOf(ymd) !== Number(s.blast_day)) continue;
+    const at = zonedToUtc(ymd, s.blast_time);
+    if (at <= now) continue;
+    const weekStart = nextMonday(ymd);
+    if ((await db.query("SELECT 1 FROM WeeklyPolls WHERE WeekStart = $1", [weekStart])).rows.length) continue;
+    return { at, weekStart };
+  }
+  return null;
+}
+
 /* ---------- replies ---------- */
 
 // The poll that a reply right now belongs to: the latest one whose week has not ended.
@@ -150,7 +165,7 @@ async function getWeek(weekStart) {
   const { rows: roster } = await db.query("SELECT UID AS uid, Username AS username, SmsOptIn AS smsoptin FROM Users ORDER BY LOWER(Username)");
   const s = await getSettings();
   return {
-    roster, weekStart, range: range(weekStart), poll: pollRows[0] || null, summary: sumRows[0] || null, settings: s, days,
+    roster, weekStart, range: range(weekStart), poll: pollRows[0] || null, summary: sumRows[0] || null, settings: s, nextBlast: await nextBlast(s), days,
     games: Object.fromEntries(DAYS.map((d) => { const g = games.find((x) => x.day === d); return [d, g ? { gid: g.gid, time: g.gametime, location: g.location } : null]; })),
     none: av.filter((a) => a.status === "none").map((a) => ({ uid: a.uid, username: a.username, late: a.late })),
     unclear: av.filter((a) => a.status === "unclear").map((a) => ({ uid: a.uid, username: a.username, raw: a.raw })),
@@ -245,6 +260,31 @@ async function notifyConfirmed(weekStart) {
   return { confirmed, removed };
 }
 
+// A one-off text to the players picked for one day (rain, a changed time...). The brand name and the opt-out line are added if the
+// admin left them out (carrier rules). Players with texts off are listed so the admin can tell them. The same text to the same day
+// twice inside a minute is refused, so a double tap sends once. ponytail: in memory, one server.
+const recent = new Map();
+async function messageDay(weekStart, day, text) {
+  const bad = (m) => Object.assign(new Error(m), { status: 400 });
+  const body0 = String(text || "").trim();
+  if (!DAYS.includes(day)) throw bad("Pick a day from Monday to Friday");
+  if (!body0) throw bad("Write the message first");
+  if (body0.length > 280) throw bad("Keep it under 280 characters");
+  const { rows: g } = await db.query("SELECT GID AS gid FROM Games WHERE PollWeek = $1 AND PollDay = $2", [weekStart, day]);
+  if (!g[0]) throw bad("That day has no event yet. Confirm the schedule first.");
+  const body = `${/^BARnBoy Group/i.test(body0) ? body0 : `BARnBoy Group: ${body0}`}${/\bSTOP\b/i.test(body0) ? "" : " Reply STOP to opt out."}`;
+  const key = `${g[0].gid}|${body}`;
+  if (Date.now() - (recent.get(key) || 0) < 60e3) return { alreadySent: true, sent: 0, skipped: [], text: body };
+  recent.set(key, Date.now());
+  const { rows: people } = await db.query(
+    `SELECT Users.UID AS uid, Users.Username AS username, Users.PhoneNumber AS phonenumber, Users.SmsOptIn AS smsoptin
+     FROM GamePlayers JOIN Users ON Users.UID = GamePlayers.UID WHERE GamePlayers.GID = $1 AND GamePlayers.Status = 'selected' ORDER BY Users.Username`, [g[0].gid]
+  );
+  const can = people.filter((u) => u.smsoptin && u.phonenumber);
+  for (const u of can) await sendSmsToUser(u, body, { kind: "week_message", gid: g[0].gid });
+  return { alreadySent: false, sent: can.length, skipped: people.filter((u) => !can.includes(u)).map((u) => u.username), text: body };
+}
+
 /* ---------- schedule page (any signed-in player) ---------- */
 
 async function getSchedule(weekStart, viewerUid) {
@@ -261,4 +301,4 @@ async function getSchedule(weekStart, viewerUid) {
   return { weekStart, range: range(weekStart), days: Object.values(byDay) };
 }
 
-module.exports = { sendBlast, nudge, nextMonday, cutoffAfter, stamp, range, link, tick, handleReply, getWeek, setDays, confirmWeek, getSchedule, weekStartFor, openPoll, saveAvailability, parts };
+module.exports = { sendBlast, nudge, messageDay, nextBlast, nextMonday, cutoffAfter, stamp, range, link, tick, handleReply, getWeek, setDays, confirmWeek, getSchedule, weekStartFor, openPoll, saveAvailability, parts };

@@ -188,8 +188,17 @@ function EventTexts() {
 }
 
 export default function Admin() {
-  const { isAdmin } = useAuth();
+  const { isAdmin, apiFetch } = useAuth();
   const [tab, setTab] = useState<'week' | 'event' | 'players'>('week');
+  // Texts that failed in the last 24 hours. The usual cause is an empty Twilio balance, and nothing else tells the admin.
+  const [failed, setFailed] = useState<{ n: number; latest: string } | null>(null);
+  useEffect(() => {
+    if (!isAdmin) return;
+    apiFetch<OutboxRow[]>('/api/admin/outbox').then(rows => {
+      const recent = rows.filter(r => r.direction === 'out' && r.status === 'failed' && Date.now() - new Date(r.createdat).getTime() < 864e5);
+      setFailed(recent.length ? { n: recent.length, latest: recent[0].error ?? '' } : null);
+    }).catch(() => {});
+  }, [isAdmin, apiFetch, tab]);
   if (!isAdmin) return <div className="empty-state"><div className="empty-title">Admins only</div></div>;
   const tabBtn = (id: 'week' | 'event' | 'players', label: string) => (
     <button role="tab" aria-selected={tab === id} onClick={() => setTab(id)} className={`btn btn-block ${tab === id ? 'btn-primary' : 'btn-secondary'}`} style={{ minHeight: 44, justifyContent: 'center' }}>{label}</button>
@@ -198,6 +207,13 @@ export default function Admin() {
     <div className="fade-in">
       <div className="page-title">Admin</div>
       <div className="page-subtitle">Weekly schedule, texts and players</div>
+      {failed && (
+        <div role="alert" style={{ marginTop: 16, padding: 14, background: 'var(--danger-light)', color: 'var(--danger)', borderRadius: 'var(--radius-md)', fontSize: 14 }}>
+          <strong>{failed.n} {failed.n === 1 ? 'text' : 'texts'} failed in the last 24 hours.</strong> Players may not have received {failed.n === 1 ? 'it' : 'them'}.
+          This usually means the Twilio balance has run out. Check Billing at console.twilio.com and add funds.{failed.latest && <> Latest error: {failed.latest}</>}
+          <div style={{ marginTop: 8 }}><button className="btn btn-secondary btn-sm" style={{ minHeight: 44 }} onClick={() => setTab('event')}>See the text log</button></div>
+        </div>
+      )}
       <div role="tablist" style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fit, minmax(150px, 1fr))', gap: 8, marginTop: 16 }}>{tabBtn('week', 'Weekly schedule')}{tabBtn('event', 'Single-event texts')}{tabBtn('players', 'Players')}</div>
       {tab === 'week' ? <AdminWeek /> : tab === 'event' ? <EventTexts /> : <AdminPlayers />}
     </div>
