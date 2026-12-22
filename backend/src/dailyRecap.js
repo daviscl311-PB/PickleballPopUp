@@ -134,8 +134,17 @@ async function prepare(date,create){
   if(review?.scores===scores && review.state==='approved'){view.roast=review.copy.roast;view.summary=review.copy.summary||'';}
   return {view,ids,review,scores};
 }
+// Keep private image jobs short-lived and bound to the requesting admin.
+const drawings=new Map();
 async function desk(req,res,date,action){
   if(req.user.username?.toLowerCase()!=='cliff')return res.status(403).json({error:'Only Cliff can review recaps.'});
+  if(action==='imageResult'){
+    res.set('Cache-Control','no-store');
+    const job=drawings.get(req.body.job);
+    if(!job||job.uid!==req.user.uid||job.date!==date)return res.status(404).json({error:'Image preview expired.'});
+    if(job.failed)return res.status(502).json({error:job.failed});
+    return res.json(job.art?{art:job.art}:{pending:true});
+  }
   const {view,ids,review:r,scores}=await prepare(date,true);
   res.set('Cache-Control','no-store');
   const stale=()=>res.status(409).json({error:'The draft, scores or recipients changed. Load the preview again.'});
@@ -156,8 +165,16 @@ async function desk(req,res,date,action){
     try{
       if(action==='write'&&writerReady())return res.json(await writeDay(view,notes,target,tone,previous));
       if(action==='illustrate'&&process.env.OPENAI_API_KEY&&process.env.RECAP_AI_ART==='1'&&scene.trim()){
-        const image=await cover.art(scene.slice(0,350));
-        return res.json({art:'data:image/png;base64,'+image.toString('base64')});
+        const id=digest([req.user.uid,date,scene]);
+        const current=drawings.get(id);
+        if(current&&!current.failed&&!current.art)return res.json({job:id});
+        const job={uid:req.user.uid,date};
+        drawings.set(id,job);
+        setTimeout(()=>{if(drawings.get(id)===job)drawings.delete(id)},240000).unref();
+        cover.art(scene.slice(0,350)).then(image=>{
+          job.art='data:image/png;base64,'+image.toString('base64');
+        }).catch(e=>{job.failed=/^Image provider [0-9]{3}$/.test(e.message)?e.message:'Artwork generation failed. Your recap is unchanged.'});
+        return res.json({job:id});
       }
       return res.status(403).json({error:'AI generation is not enabled.'});
     }catch(e){
@@ -252,7 +269,7 @@ function mount(app){
       const {action,date=parts().ymd}=req.body;
       if(action==='subscriptions'||action==='subscribe')return await subscriptions(req,res);
       if(typeof date!=='string'||!/^\d{4}-\d\d-\d\d$/.test(date)||!Number.isFinite(Date.parse(date))||new Date(date).toISOString().slice(0,10)!==date)return res.status(400).json({error:'Invalid date'});
-      if(!['preview','mockup','write','illustrate','save','skip','restore','test','send'].includes(action))return res.status(400).json({error:'Unknown action'});
+      if(!['preview','mockup','write','illustrate','imageResult','save','skip','restore','test','send'].includes(action))return res.status(400).json({error:'Unknown action'});
       return await desk(req,res,date,action);
     }catch(e){res.status(500).json({error:'Could not process recap. Check the text log before retrying.'});}
   });
