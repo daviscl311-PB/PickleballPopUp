@@ -87,13 +87,14 @@ export default function Results() {
   );
 }
 
-type Recap = {
+export type Recap = {
+  notes?: {name:string;record:string;text:string}[]; ai?:boolean;
   date: string; headline: string; awards: string[]; roast: string;
   stats: ResultsSummary['stats']; eligible: boolean; subscribed: boolean; enabled: boolean;
 };
 
 function DailyRecap() {
-  const { username, apiFetch } = useAuth();
+  const { apiFetch } = useAuth();
   const requested = new URLSearchParams(window.location.search).get('recap') || '';
   const [date, setDate] = useState(requested);
   const [data, setData] = useState<Recap | null>(null);
@@ -129,10 +130,7 @@ function DailyRecap() {
       {error && <p role="alert">{error}</p>}
       {!data && !error && <span>Loading the scorebook…</span>}
       {data && <>
-        <h2 className="report-heading">{data.headline}</h2>
-        {data.awards.map(item=><div key={item}>{item}</div>)}
-        {data.roast && <div style={{borderLeft:'4px solid #e29b32',padding:'8px 14px'}}><strong>Roast of the day</strong><p>{data.roast}</p></div>}
-        {data.stats.length > 0 && <div style={{overflowX:'auto'}}><PlayerStatsTable rows={data.stats} combined highlight={username} /></div>}
+        <Breakdown data={data} />
         <strong>Daily texts · {data.subscribed ? 'Subscribed' : 'Off'}</strong>
         <p>Get your record and a link to the group stats and roast. Up to one text per play day, starting at 2 PM Central. Message and data rates may apply. Reply STOP to stop all texts.</p>
         {!data.enabled && <small>Preview mode. Automatic recap texts are paused.</small>}
@@ -142,4 +140,25 @@ function DailyRecap() {
       </>}
     </div>
   </details>;
+}
+
+export function Breakdown({data}:{data:Recap}){
+  const {username}=useAuth();
+  return <div style={{display:'grid',gap:12,minWidth:0,gridTemplateColumns:'minmax(0,1fr)'}}>
+        <h2 className="report-heading">{data.headline}</h2>
+        {data.awards.map(item=><div key={item}>{item}</div>)}
+        {data.roast && <div style={{borderLeft:'4px solid #e29b32',padding:'8px 14px'}}><strong>Roast of the day</strong><p>{data.roast}</p></div>}
+        {data.stats.length > 0 && <div style={{overflowX:'auto'}}><PlayerStatsTable rows={data.stats} combined highlight={username} /></div>}
+
+    {!!data.notes?.length && <>
+      <h3>Player report</h3>
+      <div style={{display:'grid',gridTemplateColumns:'repeat(auto-fit,minmax(min(100%,240px),1fr))',gap:10}}>
+        {data.notes.map(p=><article key={p.name} style={{background:'var(--green-light)',color:'var(--green-dark)',padding:14,borderRadius:12}}>
+          <strong>{p.name} · {p.record}</strong>
+          <p style={{fontSize:14,lineHeight:1.5,marginTop:6}}>{p.text}</p>
+        </article>)}
+      </div>
+      <small>Compared with the previous 30 days. Changes require 5 prior games and 3 today. Upsets compare average prior win rates, adding two wins and two losses per player to reduce small-sample effects. Rivalries count games on opposite sides.</small>
+    </>}
+  </div>;
 }

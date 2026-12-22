@@ -1,3 +1,4 @@
+import { Breakdown, type Recap } from './Results';
 import { useEffect, useMemo, useState, type ReactNode } from 'react';
 import { useAuth } from '../context/AuthContext';
 import { useApi, useNotification } from '../hooks/useApi';
@@ -189,7 +190,7 @@ function EventTexts() {
 
 export default function Admin() {
   const { isAdmin, apiFetch } = useAuth();
-  const [tab, setTab] = useState<'week' | 'event' | 'players'>('week');
+  const [tab, setTab] = useState<'week' | 'event' | 'players' | 'recap'>('week');
   // Texts that failed in the last 24 hours. The usual cause is an empty Twilio balance, and nothing else tells the admin.
   const [failed, setFailed] = useState<{ n: number; latest: string } | null>(null);
   useEffect(() => {
@@ -200,7 +201,7 @@ export default function Admin() {
     }).catch(() => {});
   }, [isAdmin, apiFetch, tab]);
   if (!isAdmin) return <div className="empty-state"><div className="empty-title">Admins only</div></div>;
-  const tabBtn = (id: 'week' | 'event' | 'players', label: string) => (
+  const tabBtn = (id: 'week' | 'event' | 'players' | 'recap', label: string) => (
     <button role="tab" aria-selected={tab === id} onClick={() => setTab(id)} className={`btn btn-block ${tab === id ? 'btn-primary' : 'btn-secondary'}`} style={{ minHeight: 44, justifyContent: 'center' }}>{label}</button>
   );
   return (
@@ -214,8 +215,54 @@ export default function Admin() {
           <div style={{ marginTop: 8 }}><button className="btn btn-secondary btn-sm" style={{ minHeight: 44 }} onClick={() => setTab('event')}>See the text log</button></div>
         </div>
       )}
-      <div role="tablist" style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fit, minmax(150px, 1fr))', gap: 8, marginTop: 16 }}>{tabBtn('week', 'Weekly schedule')}{tabBtn('event', 'Single-event texts')}{tabBtn('players', 'Players')}</div>
-      {tab === 'week' ? <AdminWeek /> : tab === 'event' ? <EventTexts /> : <AdminPlayers />}
+      <div role="tablist" style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fit, minmax(150px, 1fr))', gap: 8, marginTop: 16 }}>{tabBtn('week', 'Weekly schedule')}{tabBtn('event', 'Single-event texts')}{tabBtn('players', 'Players')}{tabBtn('recap','Daily recap')}</div>
+      {tab === 'recap' ? <RecapDesk /> : tab === 'week' ? <AdminWeek /> : tab === 'event' ? <EventTexts /> : <AdminPlayers />}
     </div>
   );
+}
+
+type Edition=Recap & {players:string[];canTest:boolean;canSend:boolean;aiReady:boolean;message:string};
+function RecapDesk(){
+  const {apiFetch}=useAuth();
+  const [date,setDate]=useState('');
+  const [data,setData]=useState<Edition|null>(null);
+  const [confirm,setConfirm]=useState('');
+  const [busy,setBusy]=useState(false);
+  const [error,setError]=useState('');
+  async function run(action:string,day=date){
+    if(busy)return;
+    setBusy(true);setError('');setConfirm('');
+    try{
+      const result=await apiFetch<Edition>('/api/recap/admin',{method:'POST',body:JSON.stringify({date:day||undefined,action,confirm:action===confirm,players:data?.players})});
+      setData(result);setDate(result.date);
+    }catch(e){setError(e instanceof Error?e.message:'Could not load recap');}
+    finally{setBusy(false);}
+  }
+  useEffect(()=>{void run('preview','');},[]);
+  return <section style={{display:'grid',gap:16,gridTemplateColumns:'minmax(0,1fr)',marginTop:22}}>
+    <h2>The BARn Burner</h2>
+    <label>Play date <input className="settings-input" type="date" value={date} disabled={busy} onChange={e=>{setDate(e.target.value);setData(null);setConfirm('');setError('');}} /></label>
+    <button type="button" className="btn btn-secondary" disabled={busy} onClick={()=>run('preview')}>{busy?'Working…':'Preview recap'}</button>
+    {error&&<p role="alert">{error}</p>}
+    {data&&<>
+      <div role="status"><strong>{data.canSend?'Group delivery enabled':'Group delivery off for this date'}</strong>
+        <p>{data.players.length} eligible, unsent · {data.players.join(', ')||'No recipients'}</p>
+        <p>{data.message}</p>
+      </div>
+      <Breakdown data={data}/>
+      {!!data.stats.length&&<>
+        <small>{data.ai?'AI commentary':data.aiReady?'Score-based commentary · AI available on regeneration':'Score-based commentary · AI key not configured'}. Regenerating updates the shared recap without texting anyone.</small>
+        <div style={{display:'flex',gap:8,flexWrap:'wrap'}}>
+          <button className="btn btn-secondary" disabled={busy} onClick={()=>run('regenerate')}>Regenerate Roast</button>
+          {data.canTest&&<button className="btn btn-secondary" disabled={busy} onClick={()=>setConfirm('test')}>Send Test to Cliff</button>}
+          <button className="btn btn-primary" disabled={busy||!data.canSend||!data.players.length} onClick={()=>setConfirm('send')}>Send to Players</button>
+        </div>
+        {confirm&&<div role="alert">
+          <p>Send a real text for {date} to {confirm==='test'?'Cliff only':data.players.join(', ')}?</p>
+          <button className="btn btn-secondary" onClick={()=>setConfirm('')}>Cancel</button>
+          <button className="btn btn-primary" onClick={()=>run(confirm)}>Confirm text</button>
+        </div>}
+      </>}
+    </>}
+  </section>;
 }
