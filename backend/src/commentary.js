@@ -5,7 +5,7 @@ const signed = n => (n > 0 ? '+' : '') + n;
 function stories(stats, games, prior, edition=0) {
   if(!stats.length) return {notes:[],extra:[],roast:''};
   const history = new Map(playerStats(prior).map(p=>[p.player,p]));
-  const extra=[], changes=[], notes=[];
+  const extra=[], changes=[], notes=[], used=new Set();
   for(const p of stats) {
     const name=p.player, old=history.get(name), opponents=new Map();
     for(const [list,period] of [[prior,'then'],[games,'now']]){
@@ -28,9 +28,16 @@ function stories(stats, games, prior, edition=0) {
     if(rival){
       const {other,then,now}=rival;
       duel=' Against '+other+': '+now.join('–')+' today, '+then.join('–')+' previously. ';
-      if(then[1]>then[0]) duel+=now[0]>now[1]?'Somebody finally cancelled the standing reservation.':'Apparently the subscription renewed.';
-      else if(now[1]>now[0]) duel+='The understudy just took the lead.';
-      else duel+='The return fixture is writing itself.';
+      const lead=then[0]-then[1], swing=now[0]-now[1];
+      const line=swing===0?'The peace treaty held for one afternoon.':
+        lead<0 && swing>0?'Somebody finally cancelled the standing reservation.':
+        lead>0 && swing<0?'The understudy just took the lead.':
+        now[1]===0 && then[1]===0?'Still waiting on the first crack in the streak.':
+        now[0]===0 && then[0]===0?'The scouting report could use a second opinion.':
+        now[0]>=3 && !now[1]?'Three meetings would have been plenty of evidence.':
+        now[1]>=3 && !now[0]?'At some point this qualifies as a recurring appointment.':
+        swing>0?'Bragging rights secured until the next lunch break.':'The rematch request is practically writing itself.';
+      if(!used.has(line)){duel+=line;used.add(line);}
     }
     const streak=Number(p.streak.slice(1))>=3?' Closed on '+p.streak.slice(1)+(p.streak.startsWith('W')?' straight wins.':' straight losses.'):'';
     notes.push({name,record:p.w+'–'+p.l,text:line+streak+duel,delta});
@@ -48,7 +55,7 @@ function stories(stats, games, prior, edition=0) {
     const [win,loss]=g.s1>g.s2?[g.team1,g.team2]:[g.team2,g.team1];
     const diff=strength(loss)-strength(win);
     if(diff>gap && diff>=.005){
-      gap=diff;upset='Biggest upset · game '+(i+1)+': '+win.join(' & ')+' beat '+loss.join(' & ')+' '+Math.max(g.s1,g.s2)+'–'+Math.min(g.s1,g.s2)+' despite a '+Math.round(100*diff)+'-point gap in adjusted win percentage.';
+      gap=diff;upset='Biggest upset · game '+(i+1)+': '+win.join(' & ')+' beat '+loss.join(' & ')+' '+Math.max(g.s1,g.s2)+'–'+Math.min(g.s1,g.s2)+'. Their adjusted win rate was '+Math.round(100*diff)+' percentage points lower.';
     }
   });
   if(upset)extra.push(upset);
@@ -63,7 +70,8 @@ function stories(stats, games, prior, edition=0) {
   ];
   if(low.closeL>=2)jokes.unshift(n+' lost '+low.closeL+' close games. A remarkable commitment to keeping the audience interested right up to the disappointment.');
   if(low.l===0 || stats.every(p=>rate(p)===rate(low)))jokes.splice(0,jokes.length,'Everybody tied on win percentage. A heroic amount of laundry for a draw.','A dead heat. The only clear winner was the electric company.');
-  return {notes,extra,roast:jokes[edition%jokes.length]};
+  const rotating=games.reduce((seed,g)=>seed+Number(g.sgid||0),0);
+  return {notes,extra,roast:jokes[(rotating+edition)%jokes.length]};
 }
 
 // Only anonymous player labels and numeric score data leave the server.
