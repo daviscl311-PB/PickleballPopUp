@@ -90,7 +90,7 @@ export default function Results() {
 export type Recap = {
   notes?: {name:string;record:string;text:string}[]; ai?:boolean;
   date: string; headline: string; awards: string[]; roast: string;
-  stats: ResultsSummary['stats']; eligible: boolean; subscribed: boolean; enabled: boolean;
+  stats: ResultsSummary['stats']; eligible: boolean; subscribed: boolean; enabled: boolean; published?:boolean;
 };
 
 function DailyRecap() {
@@ -132,8 +132,8 @@ function DailyRecap() {
       {data && <>
         <Breakdown data={data} />
         <strong>Daily texts · {data.subscribed ? 'Subscribed' : 'Off'}</strong>
-        <p>Get an illustrated recap by MMS or a text link with your record, group stats and roast. After the session ends, you’ll get up to one text per play day. Message and data rates may apply. Reply STOP to stop all texts.</p>
-        {!data.enabled && <small>Preview mode. Automatic recap texts are paused.</small>}
+        <p>Get an illustrated recap by MMS or a text link with your record, group stats and roast. Only players in completed games can receive the recap, once per play day after approval. Message and data rates may apply. Reply STOP to stop all texts.</p>
+        {!data.enabled && <small>Recaps require manual approval.</small>}
         {data.eligible || data.subscribed ? <button className="btn btn-secondary" disabled={busy} type="button" onClick={toggle}>
           {busy ? 'Saving…' : data.subscribed ? 'Turn off daily recaps' : 'Subscribe to daily recap texts'}
         </button> : <Link to="/settings">Enable scheduling texts in Settings first</Link>}
@@ -161,7 +161,7 @@ function Cover({date}:{date:string}){
 export function Breakdown({data}:{data:Recap}){
   const {username}=useAuth();
   return <div style={{display:'grid',gap:12,minWidth:0,gridTemplateColumns:'minmax(0,1fr)'}}>
-        {!!data.stats.length && <Cover key={data.date+data.roast} date={data.date}/> }
+        {data.published && <Cover key={data.date+data.roast} date={data.date}/> }
         <h2 className="report-heading">{data.headline}</h2>
         {data.awards.map(item=><div key={item}>{item}</div>)}
         {data.roast && <div style={{borderLeft:'4px solid #e29b32',padding:'8px 14px'}}><strong>Roast of the day</strong><p>{data.roast}</p></div>}

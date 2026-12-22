@@ -190,7 +190,7 @@ function EventTexts() {
 
 export default function Admin() {
   const { isAdmin, apiFetch } = useAuth();
-  const [tab, setTab] = useState<'week' | 'event' | 'players' | 'recap'>('week');
+  const [tab, setTab] = useState<'week' | 'event' | 'players' | 'recap'>(window.location.hash==='#recap'?'recap':'week');
   // Texts that failed in the last 24 hours. The usual cause is an empty Twilio balance, and nothing else tells the admin.
   const [failed, setFailed] = useState<{ n: number; latest: string } | null>(null);
   useEffect(() => {
@@ -221,51 +221,98 @@ export default function Admin() {
   );
 }
 
-type Edition=Recap & {mediaStatus:string;players:string[];canTest:boolean;canSend:boolean;aiReady:boolean;message:string};
+type Copy={headline:string;sub:string;quip:string;roast:string;which:number;art?:string};
+type Edition=Recap & {mediaStatus:string;players:string[];state:string;copy?:Copy;image:string;imageHash:string;version:string;message:string};
 function RecapDesk(){
   const {apiFetch}=useAuth();
   const [date,setDate]=useState('');
   const [data,setData]=useState<Edition|null>(null);
+  const [copy,edit]=useState<Copy>();
   const [confirm,setConfirm]=useState('');
   const [busy,setBusy]=useState(false);
   const [error,setError]=useState('');
+  const [target,aim]=useState('');
+  const dirty=JSON.stringify(copy)!==JSON.stringify(data?.copy);
+  function change(patch:Partial<Copy>){setConfirm('');edit(c=>c&&({...c,...patch}));}
   async function run(action:string,day=date){
     if(busy)return;
     setBusy(true);setError('');setConfirm('');
     try{
-      const result=await apiFetch<Edition>('/api/recap/admin',{method:'POST',body:JSON.stringify({date:day||undefined,action,confirm:action===confirm,players:data?.players})});
-      setData(result);setDate(result.date);
+      const result=await apiFetch<Edition>('/api/recap/admin',{method:'POST',body:JSON.stringify({date:day||undefined,action,confirm:action===confirm,players:data?.players,version:data?.version,imageHash:data?.imageHash,copy:action==='save'?copy:undefined})});
+      setData(result);edit(result.copy);setDate(result.date);aim('');
     }catch(e){setError(e instanceof Error?e.message:'Could not load recap');}
     finally{setBusy(false);}
   }
+  async function upload(file:File){
+    setBusy(true);setConfirm('');setError('');
+    try{
+      const img=await createImageBitmap(file);
+      const canvas=document.createElement('canvas');
+      canvas.width=1056;canvas.height=704;
+      const s=Math.max(1056/img.width,704/img.height);
+      canvas.getContext('2d')!.drawImage(img,(1056-img.width*s)/2,(704-img.height*s)/2,img.width*s,img.height*s);
+      img.close();
+      for(const quality of [.85,.7,.55,.4,.25,.15]){
+        const art=canvas.toDataURL('image/jpeg',quality);
+        if(art.length<90000){change({art});return;}
+      }
+      throw Error();
+    }catch{setError('Try another JPG or PNG.');}finally{setBusy(false);}
+  }
+  function rewrite(tone:number,all=false){
+    const p=data?.stats.find(x=>x.player===target);
+    const who=p?.player||'The BARn Boys';
+    const lines=[
+      [who+' made it a good day to be at the BARn.',who+' brought the energy. Same time tomorrow?'],
+      [who+' would like “one more game” recognized as a unit of time.',who+' came for the exercise and stayed for the line calls.'],
+      [who+' just filed a formal protest against the laws of physics.',who+' requested video review. The camera has asked for a lawyer.']
+    ][tone];
+    const roast=lines.find(line=>line!==copy?.roast)||lines[0];
+    change(all?{roast,headline:who+' in the spotlight',sub:p?p.player+' went '+p.w+'–'+p.l+' today.':data?.stats.length+' players took the court.',quip:'The press conference will be held in the parking lot.',which:((copy?.which||0)+1)%4,art:undefined}:{roast});
+  }
   useEffect(()=>{void run('preview','');},[]);
-  return <section style={{display:'grid',gap:16,gridTemplateColumns:'minmax(0,1fr)',marginTop:22}}>
+  return <section style={{display:'grid',gap:14,gridTemplateColumns:'minmax(0,1fr)',marginTop:22}}>
     <h2>The BARn Burner</h2>
-    <SubscriptionPanel refresh={()=>{setConfirm('');setData(null);void run('preview');}} />
-    <label>Play date <input className="settings-input" type="date" value={date} disabled={busy} onChange={e=>{setDate(e.target.value);setData(null);setConfirm('');setError('');}} /></label>
-    <button type="button" className="btn btn-secondary" disabled={busy} onClick={()=>run('preview')}>{busy?'Working…':'Preview recap'}</button>
+    <strong>Automatic recap texts are off. Only Cliff can approve and send.</strong>
+    <label>Play date <input className="settings-input" type="date" value={date} disabled={busy} onChange={e=>{setDate(e.target.value);setData(null);edit(undefined);setConfirm('');setError('');}} /></label>
+    <button className="btn btn-secondary" disabled={busy} onClick={()=>run('preview')}>{busy?'Working…':dirty?'Discard edits and reload':'Reload preview'}</button>
     {error&&<p role="alert">{error}</p>}
     {data&&<>
-      <div role="status"><strong>{data.canSend?'Group delivery enabled':'Group delivery off for this date'}</strong>
-        <p>Illustrated recap · {data.mediaStatus}</p>
-        <p>{data.players.length} eligible, unsent · {data.players.join(', ')||'No recipients'}</p>
-        <p>{data.message}</p>
+      <div role="status"><strong>{data.state==='draft'?'Private draft · awaiting approval':data.state==='approved'?'Approved · locked':data.state==='skipped'?'Skipped · no texts':data.state}</strong>
+        {data.state==='draft'&&<p>{data.mediaStatus} · {data.players.length} eligible, unsent · {data.players.join(', ')||'No recipients'}</p>}
+        {data.message&&<p>{data.message}</p>}
       </div>
-      <Breakdown data={data}/>
-      {!!data.stats.length&&<>
-        <small>{data.ai?'AI commentary':data.aiReady?'Score-based commentary · AI available on regeneration':'Score-based commentary · AI key not configured'}. Regenerating updates the shared recap without texting anyone.</small>
+      {data.state==='skipped'&&<button className="btn btn-secondary" disabled={busy} onClick={()=>run('restore')}>Restore private draft</button>}
+      {copy&&data.state==='draft'&&<fieldset disabled={busy} style={{display:'grid',gap:10,minWidth:0,border:0,padding:0}}>
+        <label>Spotlight for rewrites <select className="settings-input" value={target} onChange={e=>{aim(e.target.value);setConfirm('')}}><option value="">Whole group</option>{data.stats.map(p=><option key={p.player}>{p.player}</option>)}</select></label>
         <div style={{display:'flex',gap:8,flexWrap:'wrap'}}>
-          <button className="btn btn-secondary" disabled={busy} onClick={()=>run('regenerate')}>Regenerate Roast</button>
-          {data.canTest&&<button className="btn btn-secondary" disabled={busy} onClick={()=>setConfirm('test')}>Send Test to Cliff</button>}
-          <button className="btn btn-primary" disabled={busy||!data.canSend||!data.players.length} onClick={()=>setConfirm('send')}>Send to Players</button>
+          {['Tone down','New roast','Go harder','Rewrite all'].map((label,i)=><button key={label} className="btn btn-secondary btn-sm" onClick={()=>rewrite(i===3?1:i,i===3)}>{label}</button>)}
         </div>
-        {confirm&&<div role="alert">
-          <p>Send a real text for {date} to {confirm==='test'?'Cliff only':data.players.join(', ')}?</p>
-          <button className="btn btn-secondary" onClick={()=>setConfirm('')}>Cancel</button>
-          <button className="btn btn-primary" onClick={()=>run(confirm)}>Confirm text</button>
-        </div>}
+        {(['headline','sub','quip','roast'] as const).map((key,i)=><label key={key}>{['Cover headline','Score line','Cover caption','Roast · leave blank to omit'][i]}
+          <textarea className="settings-input" style={{width:'100%',height:i===3?90:58}} maxLength={[65,110,110,600][i]} value={copy[key]} onChange={e=>change({[key]:e.target.value})}/></label>)}
+        <label>Custom illustration · landscape JPG or PNG, cropped to 3:2 <input style={{maxWidth:'100%'}} type="file" accept="image/jpeg,image/png" onChange={e=>{const file=e.target.files?.[0];if(file)void upload(file);e.target.value=''}}/></label>
+        <button className="btn btn-secondary" onClick={()=>change({which:(copy.which+1)%4,art:undefined})}>Next house illustration</button>
+        <button className="btn btn-primary" disabled={!dirty||!copy.headline.trim()} onClick={()=>run('save')}>Save and preview privately</button>
+      </fieldset>}
+      {dirty?<strong>Save your changes to see the updated cover and enable approval.</strong>:<>
+        {data.image&&<img alt="Recap cover" src={data.image} style={{width:'100%',maxWidth:540,margin:'auto'}}/>}
+        <Breakdown data={data}/>
+        {data.state==='draft'&&<>
+          <small>Each player receives their own record and a link to the approved recap. The cover is attached when MMS is available. The roast appears on the linked page.</small>
+          <div style={{display:'flex',gap:8,flexWrap:'wrap'}}>
+            <button className="btn btn-secondary" disabled={busy} onClick={()=>run('skip')}>Skip this day</button>
+            <button className="btn btn-secondary" disabled={busy} onClick={()=>setConfirm('test')}>Test to Cliff only</button>
+            <button className="btn btn-primary" disabled={busy||!data.players.length} onClick={()=>setConfirm('send')}>Approve &amp; send to {data.players.length}</button>
+          </div>
+          {confirm&&<div role="alert">
+            <p>{confirm==='test'?'Send a private test to Cliff only?':'Publish this recap to signed-in players and text '+data.players.join(', ')+' for '+date+'? This locks the edition.'}</p>
+            <button className="btn btn-secondary" onClick={()=>setConfirm('')}>Cancel</button>
+            <button className="btn btn-primary" disabled={busy} onClick={()=>run(confirm)}>{confirm==='test'?'Confirm private test':'Confirm approval and send'}</button>
+          </div>}
+        </>}
       </>}
     </>}
+    <SubscriptionPanel refresh={()=>{setConfirm('');setData(null);void run('preview');}} />
   </section>;
 }
 
