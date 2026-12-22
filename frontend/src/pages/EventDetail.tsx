@@ -117,7 +117,7 @@ export default function EventDetail() {
   const handleEndSession = async () => {
     if (!confirmEnd) { setConfirmEnd(true); return; } // window.confirm is blocked in some webviews/PWAs
     setConfirmEnd(false);
-    try { await apiFetch(`/api/games/${id}/end`, { method: 'POST' }); show('Session ended!', 'success'); load(); }
+    try { const result = await apiFetch<{ recapQueued:boolean }>(`/api/games/${id}/end`, { method: 'POST' }); show(result.recapQueued ? 'Session ended. Recap queued for subscribed players.' : 'Session ended!', 'success'); load(); }
     catch (err) { show(err instanceof Error ? err.message : 'Error', 'error'); }
   };
 

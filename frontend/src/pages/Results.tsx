@@ -132,7 +132,7 @@ function DailyRecap() {
       {data && <>
         <Breakdown data={data} />
         <strong>Daily texts · {data.subscribed ? 'Subscribed' : 'Off'}</strong>
-        <p>Get your record and a link to the group stats and roast. Up to one text per play day, starting at 2 PM Central. Message and data rates may apply. Reply STOP to stop all texts.</p>
+        <p>Get your record and a link to the group stats and roast. After the session ends, you’ll get up to one text per play day. Message and data rates may apply. Reply STOP to stop all texts.</p>
         {!data.enabled && <small>Preview mode. Automatic recap texts are paused.</small>}
         {data.eligible || data.subscribed ? <button className="btn btn-secondary" disabled={busy} type="button" onClick={toggle}>
           {busy ? 'Saving…' : data.subscribed ? 'Turn off daily recaps' : 'Subscribe to daily recap texts'}
