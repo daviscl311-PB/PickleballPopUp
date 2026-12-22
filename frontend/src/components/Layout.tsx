@@ -1,7 +1,7 @@
 import { useState } from 'react';
 import { Outlet, NavLink, useNavigate } from 'react-router-dom';
 import { useAuth } from '../context/AuthContext';
-import { Calendar, CalendarCheck, CalendarDays, Trophy, ClipboardList, Settings as SettingsIcon, MessageSquare, Menu, X, LogOut } from 'lucide-react';
+import { Calendar, CalendarCheck, CalendarDays, Trophy, ChartNoAxesCombined, ClipboardList, Settings as SettingsIcon, MessageSquare, Menu, X, LogOut } from 'lucide-react';
 
 const baseNavItems = [
   { to: '/events', label: 'Events', icon: Calendar },
@@ -9,6 +9,7 @@ const baseNavItems = [
   { to: '/calendar', label: 'Calendar', icon: CalendarDays },
   { to: '/leaderboard', label: 'Leaderboard', icon: Trophy },
   { to: '/history', label: 'Results', icon: ClipboardList },
+  { to: '/player-analytics', label: 'Player Analytics', icon: ChartNoAxesCombined },
   { to: '/settings', label: 'Settings', icon: SettingsIcon },
 ];
 
@@ -39,7 +40,7 @@ export default function Layout() {
       {/* Mobile dropdown menu */}
       {menuOpen && (
         <div style={{
-          position: 'fixed', top: 52, left: 0, right: 0, zIndex: 199,
+          position: 'fixed', top: 52, maxHeight: 'calc(100dvh - 52px)', overflowY:'auto', left: 0, right: 0, zIndex: 199,
           background: 'var(--charcoal)', padding: '8px 12px 16px',
         }} className="mobile-menu">
           <nav aria-label="Main">
@@ -64,7 +65,7 @@ export default function Layout() {
 
       {/* Desktop sidebar */}
       <aside className="desktop-sidebar" style={{
-        width: 220, background: 'var(--charcoal)', display: 'flex',
+        width: 220, overflowY:'auto', background: 'var(--charcoal)', display: 'flex',
         flexDirection: 'column', padding: '24px 0', position: 'fixed',
         top: 0, left: 0, bottom: 0, zIndex: 100,
       }}>
