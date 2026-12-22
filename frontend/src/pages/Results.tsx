@@ -90,7 +90,7 @@ export default function Results() {
 export type Recap = {
   notes?: {name:string;record:string;text:string}[]; ai?:boolean;
   date: string; headline: string; awards: string[]; roast: string;
-  stats: ResultsSummary['stats']; eligible: boolean; subscribed: boolean; enabled: boolean; published?:boolean;
+  stats: ResultsSummary['stats']; eligible: boolean; subscribed: boolean; enabled: boolean; published?:boolean; summary?:string;
 };
 
 function DailyRecap() {
@@ -163,6 +163,7 @@ export function Breakdown({data}:{data:Recap}){
   return <div style={{display:'grid',gap:12,minWidth:0,gridTemplateColumns:'minmax(0,1fr)'}}>
         {data.published && <Cover key={data.date+data.roast} date={data.date}/> }
         <h2 className="report-heading">{data.headline}</h2>
+        {data.summary&&<p style={{whiteSpace:"pre-wrap"}}>{data.summary}</p>}
         {data.awards.map(item=><div key={item}>{item}</div>)}
         {data.roast && <div style={{borderLeft:'4px solid #e29b32',padding:'8px 14px'}}><strong>Roast of the day</strong><p>{data.roast}</p></div>}
         {data.stats.length > 0 && <div style={{overflowX:'auto'}}><PlayerStatsTable rows={data.stats} combined highlight={username} /></div>}

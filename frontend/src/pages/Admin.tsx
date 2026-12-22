@@ -221,8 +221,8 @@ export default function Admin() {
   );
 }
 
-type Copy={headline:string;sub:string;quip:string;roast:string;which:number;art?:string};
-type Edition=Recap & {mediaStatus:string;players:string[];state:string;copy?:Copy;image:string;imageHash:string;version:string;message:string};
+type Copy={notes?:string;scene?:string;summary?:string;target?:string;headline:string;sub:string;quip:string;roast:string;which:number;art?:string};
+type Edition=Recap & {writer:boolean;artist:boolean;mediaStatus:string;players:string[];state:string;copy?:Copy;image:string;imageHash:string;version:string;message:string};
 function RecapDesk(){
   const {apiFetch}=useAuth();
   const [date,setDate]=useState('');
@@ -231,15 +231,15 @@ function RecapDesk(){
   const [confirm,setConfirm]=useState('');
   const [busy,setBusy]=useState(false);
   const [error,setError]=useState('');
-  const [target,aim]=useState('');
+  const [sample,setSample]=useState('');
   const dirty=JSON.stringify(copy)!==JSON.stringify(data?.copy);
-  function change(patch:Partial<Copy>){setConfirm('');edit(c=>c&&({...c,...patch}));}
+  function change(patch:Partial<Copy>){setSample('');setConfirm('');edit(c=>c&&({...c,...patch}));}
   async function run(action:string,day=date){
     if(busy)return;
     setBusy(true);setError('');setConfirm('');
     try{
       const result=await apiFetch<Edition>('/api/recap/admin',{method:'POST',body:JSON.stringify({date:day||undefined,action,confirm:action===confirm,players:data?.players,version:data?.version,imageHash:data?.imageHash,copy:action==='save'?copy:undefined})});
-      setData(result);edit(result.copy);setDate(result.date);aim('');
+      setData(result);edit(result.copy);setDate(result.date);setSample('');
     }catch(e){setError(e instanceof Error?e.message:'Could not load recap');}
     finally{setBusy(false);}
   }
@@ -259,16 +259,50 @@ function RecapDesk(){
       throw Error();
     }catch{setError('Try another JPG or PNG.');}finally{setBusy(false);}
   }
+  const scenes=['Eviction','Throne','Line call','Trophy','Missed smash','Partner mix-up','Net mishap','Diving save'];
+  function sceneIndex(prompt:string){
+    const found=[/key|evict|rent/i,/king|throne|crown/i,/line|recount|out of bounds/i,/trophy|award|medal/i,/smash|overhead|whiff|miss/i,/partner|middle|yours|mine/i,/net|tangle/i,/div|save|fly|superman/i].findIndex(re=>re.test(prompt));
+    return found<0?((copy?.which??0)+1)%8:found;
+  }
+  async function generate(action:string,extra:object={}){
+    setBusy(true);setError('');setConfirm('');
+    try{
+      const result=await apiFetch<Copy&{image:string}>('/api/recap/admin',{method:'POST',body:JSON.stringify({date,action,version:data?.version,...extra})});
+      if(action==='mockup')setSample(result.image);
+      else if(action==='illustrate'&&result.art)await upload(new File([await (await fetch(result.art)).blob()],'scene.png'));
+      else change(result);
+    }catch(e){setError(e instanceof Error?e.message:'Generation failed');}finally{setBusy(false)}
+  }
   function rewrite(tone:number,all=false){
-    const p=data?.stats.find(x=>x.player===target);
-    const who=p?.player||'The BARn Boys';
-    const lines=[
-      [who+' made it a good day to be at the BARn.',who+' brought the energy. Same time tomorrow?'],
-      [who+' would like “one more game” recognized as a unit of time.',who+' came for the exercise and stayed for the line calls.'],
-      [who+' just filed a formal protest against the laws of physics.',who+' requested video review. The camera has asked for a lawyer.']
-    ][tone];
-    const roast=lines.find(line=>line!==copy?.roast)||lines[0];
-    change(all?{roast,headline:who+' in the spotlight',sub:p?p.player+' went '+p.w+'–'+p.l+' today.':data?.stats.length+' players took the court.',quip:'The press conference will be held in the parking lot.',which:((copy?.which||0)+1)%4,art:undefined}:{roast});
+    if(!data||!copy)return;
+    const p=data.stats.find(x=>x.player===copy.target)||data.stats[0];
+    const who=p.player,record=p.w+'–'+p.l;
+    if(data.writer){
+      void generate('write',{notes:copy.notes,target:who,tone:['friendly','normal','hard'][tone],previous:copy.roast});
+      return;
+    }
+    const hard=[
+      !p.w?who+' went '+record+'. At some point that stops being a losing streak and starts being an open house for the win column.':
+      !p.l?who+' went '+record+'. Apparently the toughest opponent was finding a way to bring it up without being asked.':
+      p.diff<0&&p.w>p.l?who+' went '+record+' and still got outscored by '+(-p.diff)+'. That’s not a winning record. That’s accounting fraud with a paddle.':
+      p.w>p.l?who+' went '+record+'. We checked the tape to see what went wrong in the losses. Turns out the other guys hit it back.':
+      who+' went '+record+'. Good news for the partners. The witness protection program is taking applications.',
+      p.closeL?who+' dropped '+p.closeL+' close game'+(p.closeL===1?'':'s')+'. Put the ball in '+who+'’s hands when it matters. Especially if you’re on the other team.':
+      who+' gave up '+p.pa+' points. Somewhere a turnstile just got its job back.',
+      p.diff<0?who+' finished '+p.diff+' on points. The other side owes '+who+' a thank-you card and half the winnings.':
+      who+' finished +'+p.diff+' on points. Still a long way short of the number of times we’re going to hear about it.',
+      who+' put up '+p.pf+' points. The documentary is already in production. The rest of us have declined to be interviewed.'
+    ];
+    const lines=tone===2?hard:tone===1?[who+' went '+record+'. The postgame press conference is now longer than the actual games.',who+' finished '+record+'. The paddle has declined to comment.']:[who+' wrapped up at '+record+'. Plenty to build on for the rematch.',who+' put '+p.pf+' points on the board. See you back at the BARn.'];
+    const roast=lines[(lines.indexOf(copy.roast)+1)%lines.length];
+    const top=data.stats[0];
+    const summary=[copy.notes?.trim(),top.player+' led on win percentage at '+top.w+'–'+top.l+'.',...data.awards].filter(Boolean).join(' ').slice(0,850);
+    change(all?{roast,summary,headline:who+' in the spotlight',sub:who+' finished '+record+' with '+p.pf+' points.',quip:roast.length<=110?roast:'The press conference will be held in the parking lot.',which:sceneIndex(copy.scene||copy.notes||''),art:undefined}:{roast});
+  }
+  async function copyPrompt(){
+    if(!copy||!data)return;
+    const prompt='Write a witty BARn Boys pickleball newspaper recap for '+date+'. Give a short headline, caption, summary and sharp roast targeting '+(copy.target||data.stats[0].player)+' based on actual play. Notes: '+(copy.notes||'none')+'. Records: '+data.stats.map(p=>p.player+' '+p.w+'-'+p.l+' margin '+p.diff).join(', ')+'. Also generate a 3:2 landscape vintage halftone editorial cartoon, no text, adult pickleball players inside a timber barn. Scene: '+(copy.scene||copy.notes||copy.headline);
+    try{await navigator.clipboard.writeText(prompt);setError('Prompt copied. Paste it in ChatGPT, then upload the illustration here.');}catch{window.prompt('Copy your ChatGPT prompt',prompt)}
   }
   useEffect(()=>{void run('preview','');},[]);
   return <section style={{display:'grid',gap:14,gridTemplateColumns:'minmax(0,1fr)',marginTop:22}}>
@@ -283,18 +317,29 @@ function RecapDesk(){
         {data.message&&<p>{data.message}</p>}
       </div>
       {data.state==='skipped'&&<button className="btn btn-secondary" disabled={busy} onClick={()=>run('restore')}>Restore private draft</button>}
-      {copy&&data.state==='draft'&&<fieldset disabled={busy} style={{display:'grid',gap:10,minWidth:0,border:0,padding:0}}>
-        <label>Spotlight for rewrites <select className="settings-input" value={target} onChange={e=>{aim(e.target.value);setConfirm('')}}><option value="">Whole group</option>{data.stats.map(p=><option key={p.player}>{p.player}</option>)}</select></label>
+      {copy&&['draft','approved'].includes(data.state)&&<fieldset disabled={busy} style={{display:'grid',gap:10,minWidth:0,border:0,padding:0}}>
+        {data.state==='approved'&&<strong>Practice mode · previews here cannot change or resend the approved recap.</strong>}
+        <label>{data.writer?'Writing prompt and notable plays':'Notable plays · copied into the summary when you rewrite all'}
+          <textarea className="settings-input" style={{width:'100%',height:90}} maxLength={500} placeholder="Dan called mine, then watched the ball land between his shoes." value={copy.notes||''} onChange={e=>change({notes:e.target.value})}/></label>
+        <small>{data.writer?'AI rewrites use your notes and game stats. Review before saving.':'Local writer · use publishable notes only. Copy a prompt to ChatGPT for free-form directions.'}</small>
+        <label>Roast target <select className="settings-input" value={copy.target||''} onChange={e=>change({target:e.target.value})}><option value="">Leader · {data.stats[0]?.player}</option>{data.stats.map(p=><option key={p.player}>{p.player}</option>)}</select></label>
         <div style={{display:'flex',gap:8,flexWrap:'wrap'}}>
           {['Tone down','New roast','Go harder','Rewrite all'].map((label,i)=><button key={label} className="btn btn-secondary btn-sm" onClick={()=>rewrite(i===3?1:i,i===3)}>{label}</button>)}
         </div>
+        <label>Daily summary<textarea className="settings-input" style={{width:'100%',height:100}} maxLength={850} value={copy.summary||''} onChange={e=>change({summary:e.target.value})}/></label>
         {(['headline','sub','quip','roast'] as const).map((key,i)=><label key={key}>{['Cover headline','Score line','Cover caption','Roast · leave blank to omit'][i]}
           <textarea className="settings-input" style={{width:'100%',height:i===3?90:58}} maxLength={[65,110,110,600][i]} value={copy[key]} onChange={e=>change({[key]:e.target.value})}/></label>)}
         <label>Custom illustration · landscape JPG or PNG, cropped to 3:2 <input style={{maxWidth:'100%'}} type="file" accept="image/jpeg,image/png" onChange={e=>{const file=e.target.files?.[0];if(file)void upload(file);e.target.value=''}}/></label>
-        <button className="btn btn-secondary" onClick={()=>change({which:(copy.which+1)%4,art:undefined})}>Next house illustration</button>
-        <button className="btn btn-primary" disabled={!dirty||!copy.headline.trim()} onClick={()=>run('save')}>Save and preview privately</button>
+        <label>Illustration prompt<textarea className="settings-input" style={{width:'100%',height:65}} maxLength={350} placeholder="Two partners both leave a ball down the middle" value={copy.scene||''} onChange={e=>change({scene:e.target.value})}/></label>
+        <label>House scene <select className="settings-input" value={copy.art?'custom':copy.which} onChange={e=>change({which:Number(e.target.value),art:undefined})}>{copy.art&&<option value="custom" disabled>Custom artwork</option>}{scenes.map((name,i)=><option key={name} value={i}>{name}</option>)}</select></label>
+        <button className="btn btn-secondary" onClick={()=>change({which:sceneIndex(copy.scene||copy.notes||''),art:undefined})}>Match a house scene or cycle to next</button>
+        {data.artist&&<button className="btn btn-secondary" disabled={!copy.scene?.trim()} onClick={()=>generate('illustrate',{scene:copy.scene})}>Generate new AI artwork</button>}
+        <button className="btn btn-secondary" onClick={copyPrompt}>Copy writing and art prompt for ChatGPT</button>
+        <button className="btn btn-secondary" disabled={!copy.headline.trim()} onClick={()=>generate('mockup',{copy})}>Preview cover without saving</button>
+        {sample&&<img style={{width:'100%',maxWidth:540}} src={sample} alt="Private sample cover"/>}
+        {data.state==='draft'&&<button className="btn btn-primary" disabled={!dirty||!copy.headline.trim()} onClick={()=>run('save')}>Save and preview privately</button>}
       </fieldset>}
-      {dirty?<strong>Save your changes to see the updated cover and enable approval.</strong>:<>
+      {dirty?<strong>{data.state==='approved'?'Practice changes only. Reload to return to the approved version.':'Save your changes to enable approval.'}</strong>:<>
         {data.image&&<img alt="Recap cover" src={data.image} style={{width:'100%',maxWidth:540,margin:'auto'}}/>}
         <Breakdown data={data}/>
         {data.state==='draft'&&<>
