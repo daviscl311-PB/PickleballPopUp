@@ -222,7 +222,7 @@ export default function Admin() {
 }
 
 type Copy={notes?:string;scene?:string;summary?:string;target?:string;headline:string;sub:string;quip:string;roast:string;which:number;art?:string};
-type Edition=Recap & {building?:boolean;buildStage?:string;reviewCode?:string;writer:boolean;artist:boolean;mediaStatus:string;players:string[];state:string;copy?:Copy;image:string;imageHash:string;version:string;message:string};
+type Edition=Recap & {optional?:{uid:number;username:string;selected:boolean}[];building?:boolean;buildStage?:string;reviewCode?:string;writer:boolean;artist:boolean;mediaStatus:string;players:string[];state:string;copy?:Copy;image:string;imageHash:string;version:string;message:string};
 function RecapDesk(){
   const {apiFetch}=useAuth();
   const [date,setDate]=useState('');
@@ -234,12 +234,12 @@ function RecapDesk(){
   const [sample,setSample]=useState('');
   const dirty=JSON.stringify(copy)!==JSON.stringify(data?.copy);
   function change(patch:Partial<Copy>){setSample('');setConfirm('');edit(c=>c&&({...c,...patch}));}
-  async function run(action:string,day=date){
+  async function run(action:string,day=date,extraIds?:number[]){
     if(busy)return;
     setBusy(true);setError('');setConfirm('');
     try{
-      const result=await apiFetch<Edition>('/api/recap/admin',{method:'POST',body:JSON.stringify({date:day||undefined,action,confirm:action===confirm,players:data?.players,version:data?.version,imageHash:data?.imageHash,copy:action==='save'?copy:undefined})});
-      selectPanel('');setData(result);edit(result.copy);setDate(result.date);setSample('');
+      const result=await apiFetch<Edition>('/api/recap/admin',{method:'POST',body:JSON.stringify({date:day||undefined,action,extraIds,confirm:action===confirm,players:data?.players,version:data?.version,imageHash:data?.imageHash,copy:action==='save'?copy:undefined})});
+      setPicking(false);selectPanel('');setData(result);edit(result.copy);setDate(result.date);setSample('');
     }catch(e){setError(e instanceof Error?e.message:'Could not load recap');}
     finally{setBusy(false);}
   }
@@ -334,7 +334,7 @@ function RecapDesk(){
   }
   async function copyPrompt(){
     if(!copy||!data)return;
-    const prompt='Write a witty BARn Boys pickleball newspaper recap for '+date+'. Give a short headline, caption, summary and sharp roast targeting '+(copy.target||data.stats[0].player)+' based on actual play. Notes: '+(copy.notes||'none')+'. Records: '+data.stats.map(p=>p.player+' '+p.w+'-'+p.l+' margin '+p.diff).join(', ')+'. Also generate a 3:2 landscape vintage halftone editorial cartoon, no text, adult pickleball players inside a timber barn. Scene: '+(copy.scene||copy.notes||copy.headline);
+    const prompt='Write a witty BARn Boys pickleball newspaper recap for '+date+'. Give a short headline, caption, summary and sharp roast targeting '+(copy.target||data.stats[0].player)+' based on actual play. Notes: '+(copy.notes||'none')+'. Records: '+data.stats.map(p=>p.player+' '+p.w+'-'+p.l+' margin '+p.diff).join(', ')+'. Also generate a 3:2 landscape vintage halftone editorial cartoon, visible player names on shirts only, adult pickleball players inside a timber barn. Scene: '+(copy.scene||copy.notes||copy.headline);
     try{await navigator.clipboard.writeText(prompt);setError('Prompt copied. Paste it in ChatGPT, then upload the illustration here.');}catch{window.prompt('Copy your ChatGPT prompt',prompt)}
   }
   useEffect(()=>{void run('preview',new URLSearchParams(window.location.search).get('day')||'');},[]);
@@ -343,13 +343,15 @@ function RecapDesk(){
     const timer=setTimeout(()=>void run('preview',date),5000);
     return ()=>clearTimeout(timer);
   },[data,busy,dirty,date,error]);
+  const [picking,setPicking]=useState(false);
+  const [extraIds,setExtraIds]=useState<number[]>([]);
   const [panel,selectPanel]=useState('');
   const locked=data?.state==='approved';
   const draft=data?.state==='draft';
   const row={display:'flex',alignItems:'center',gap:8,flexWrap:'wrap' as const};
   const stack={display:'grid',gap:12,minWidth:0,gridTemplateColumns:'minmax(0,1fr)'};
   const line={borderTop:'1px solid var(--line)',paddingTop:14};
-  function toggle(name:string){selectPanel(panel===name?'':name);setConfirm('');setError('')}
+  function toggle(name:string){setPicking(false);selectPanel(panel===name?'':name);setConfirm('');setError('')}
   function discard(){edit(data?.copy);setSample('');setConfirm('');setError('');selectPanel('')}
   return <section style={{...stack,gap:18,marginTop:24}}>
     <header style={{...row,justifyContent:'space-between'}}>
@@ -429,6 +431,22 @@ function RecapDesk(){
               <button className="btn btn-secondary btn-sm" disabled={busy} onClick={discard}>Discard edits</button>
             </div>}
             {draft&&!dirty&&!panel&&<div style={{...stack,...line}}>
+              {!!data.optional?.length&&<div style={stack}>
+                <button className="btn btn-secondary btn-sm" disabled={busy} aria-expanded={picking} onClick={()=>{
+                  setConfirm('');setExtraIds(data.optional?.filter(p=>p.selected).map(p=>p.uid)||[]);setPicking(!picking);
+                }}>{picking?'Cancel recipient changes':'Add or edit subscribers who didn’t play'}</button>
+                {picking&&<>
+                  <small>For this day only. Choose subscribers who want off-day recaps. They get the cover and recap link without a personal record.</small>
+                  <div style={{display:'grid',gridTemplateColumns:'repeat(auto-fit,minmax(125px,1fr))',gap:6}}>
+                    {data.optional.map(p=><label key={p.uid} style={{...row,minHeight:36}}>
+                      <input type="checkbox" style={{width:18,height:18}} disabled={busy} checked={extraIds.includes(p.uid)}
+                        onChange={e=>setExtraIds(e.target.checked?[...extraIds,p.uid]:extraIds.filter(id=>id!==p.uid))}/>{p.username}
+                    </label>)}
+                  </div>
+                  <button className="btn btn-primary" disabled={busy} onClick={()=>run('recipients',date,extraIds)}>Apply selection · {extraIds.length} extra · no texts sent</button>
+                </>}
+              </div>}
+              {!picking&&<>
               <small>Review code <strong>{data.reviewCode}</strong></small>
               <small>{data.mediaStatus} · {data.players.join(', ')||'No eligible recipients'}</small>
           <div style={{display:'flex',gap:8,flexWrap:'wrap'}}>
@@ -441,7 +459,7 @@ function RecapDesk(){
             <button className="btn btn-secondary" onClick={()=>setConfirm('')}>Cancel</button>
             <button className="btn btn-primary" disabled={busy} onClick={()=>run(confirm)}>{confirm==='test'?'Confirm private test':'Confirm approval and send'}</button>
           </div>}
-
+              </>}
             </div>}
           </>}
         </div>
@@ -488,7 +506,7 @@ function SubscriptionPanel({refresh}:{refresh:()=>void}){
   return <section className="card" style={{padding:16,display:'grid',gap:12}}>
     <h3>Daily recap subscriptions</h3>
     <p>{subscribed.length} subscribed · {available.length} available · {excluded.length} excluded</p>
-    <p>Choose everyone who agreed to receive a recap text after playing. Scheduling permission alone doesn’t count.</p>
+    <p>Choose everyone who agreed to receive daily recap texts. Scheduling permission alone doesn’t count.</p>
     <div style={{display:'flex',flexWrap:'wrap',gap:8}}>
       <button className="btn btn-secondary" disabled={busy||!available.length} onClick={()=>choose(available.map(p=>p.uid))}>Select all eligible players</button>
       <button className="btn btn-secondary" disabled={busy||!picked.length} onClick={()=>choose([])}>Clear</button>

@@ -132,7 +132,7 @@ function DailyRecap() {
       {data && <>
         <Breakdown data={data} />
         <strong>Daily texts · {data.subscribed ? 'Subscribed' : 'Off'}</strong>
-        <p>Get an illustrated recap by MMS or a text link with your record, group stats and roast. Only players in completed games can receive the recap, once per play day after approval. Message and data rates may apply. Reply STOP to stop all texts.</p>
+        <p>Get an illustrated recap by MMS or a text link with your record, group stats and roast. Subscribed players who played are included by default. The organizer can include other subscribers for that day. One recap per day after approval. Message and data rates may apply. Reply STOP to stop all texts.</p>
         {!data.enabled && <small>Recaps require manual approval.</small>}
         {data.eligible || data.subscribed ? <button className="btn btn-secondary" disabled={busy} type="button" onClick={toggle}>
           {busy ? 'Saving…' : data.subscribed ? 'Turn off daily recaps' : 'Subscribe to daily recap texts'}
