@@ -4,6 +4,7 @@ import { useNotification } from '../hooks/useApi';
 
 interface Person { uid: number; username: string; confirmed?: boolean; late?: boolean }
 interface Week {
+  reminderText: string;
   roster: { uid: number; username: string; smsoptin: boolean }[];
   weekStart: string; range: string; poll: { sentat: string; cutoffat: string; nudgesentat: string | null } | null; nextBlast: { at: string; weekStart: string } | null; summary: { sentat: string } | null;
   settings: Record<string, string>;
@@ -60,10 +61,34 @@ export default function AdminWeek() {
   const [msg, setMsg] = useState<Record<number, string>>({}); // one-off text to a day's players
   const [armed, setArmed] = useState<number | null>(null); // the day whose Send button was pressed once
 
+  const [preview,setPreview]=useState<Week|null>(null);
+  const [receipt,setReceipt]=useState('');
+  async function reviewReminder(ws:string){
+    setBusy(true);setReceipt('');
+    try{
+      const fresh=await apiFetch<Week>('/api/admin/week?weekStart='+ws);
+      setPreview(fresh);
+    }catch{show('Could not refresh replies. Try again.','error');}
+    finally{setBusy(false);}
+  }
+  async function sendReminder(w:Week){
+    setBusy(true);setPreview(null);
+    try{
+      const result=await apiFetch<{sent:number;failed:number;closed:boolean;changed:boolean;alreadySent:boolean;dry_run:number}>('/api/admin/week/nudge',{
+        method:'POST',body:JSON.stringify({weekStart:w.weekStart,preview:{ids:w.noReply.map(p=>p.uid),text:w.reminderText}})
+      });
+      setReceipt(result.closed?'This poll has closed. No texts sent.':result.changed?'The message changed. Preview again.':result.alreadySent?'Already reminded. Wait two minutes before sending again.':
+        `Sent: ${result.sent} · Failed: ${result.failed} · Test mode: ${result.dry_run}. Players who replied or opted out were skipped.`);
+      const fresh=await apiFetch<Week>('/api/admin/week?weekStart='+w.weekStart);
+      setWeek(current=>current?.weekStart===w.weekStart?fresh:current);
+    }catch{setReceipt('Could not verify delivery. Check the text log before retrying.');}
+    finally{setBusy(false);}
+  }
+
   const load = useCallback(async (ws?: string | null) => {
     try {
       const w = await apiFetch<Week>(`/api/admin/week${ws ? `?weekStart=${ws}` : ''}`);
-      setWeek(w); setWeekStart(w.weekStart); setSettings(w.settings); setAdded({});
+      setPreview(null);setReceipt('');setWeek(w); setWeekStart(w.weekStart); setSettings(w.settings); setAdded({});
       const p: Record<string, Set<number>> = {}, t: Record<string, string> = {}, l: Record<string, string> = {};
       for (let d = 1; d <= 5; d++) {
         p[d] = new Set((w.days[d] ?? []).filter(x => x.confirmed).map(x => x.uid));
@@ -105,14 +130,38 @@ export default function AdminWeek() {
     : week.poll.nudgesentat ? `Sent ${stamp(week.poll.nudgesentat)}.`
     : nudgeAt && nudgeAt < new Date(week.poll.cutoffat) ? `${nudgeOn ? 'Goes out' : 'Would go out'} ${stamp(nudgeAt.toISOString())}.` : 'Too close to the cutoff to send one.';
 
+  const reminder=preview?.weekStart===weekStart?preview:null;
+  const poll=(reminder||week).poll;
+  const closed=!!poll && Date.now()>=Date.parse(poll.cutoffat);
+  const waiting=poll?(reminder||week).noReply:[];
   return (
     <div>
       {/* week picker */}
       <div className="card" style={{ ...card, display: 'flex', alignItems: 'center', justifyContent: 'space-between', gap: 8 }}>
-        <button className="btn btn-secondary" style={{ minHeight: 44 }} aria-label="Previous week" onClick={() => load(shift(weekStart, -7))}>‹</button>
+        <button className="btn btn-secondary" style={{ minHeight: 44 }} disabled={busy} aria-label="Previous week" onClick={() => load(shift(weekStart, -7))}>‹</button>
         <div style={{ textAlign: 'center' }}><div style={{ fontSize: 12, color: 'var(--gray-500)', fontWeight: 700 }}>WEEK OF</div><strong>{week.range}</strong></div>
-        <button className="btn btn-secondary" style={{ minHeight: 44 }} aria-label="Next week" onClick={() => load(shift(weekStart, 7))}>›</button>
+        <button className="btn btn-secondary" style={{ minHeight: 44 }} disabled={busy} aria-label="Next week" onClick={() => load(shift(weekStart, 7))}>›</button>
       </div>
+
+      <section className="card" style={{...card,borderLeft:'4px solid var(--green)'}}>
+        <h2 style={{fontSize:19}}>Remind players who haven’t replied</h2>
+        <p style={{fontSize:14,margin:'8px 0'}}>{!poll?'Send the weekly question first.':closed?'Replies closed '+stampDate(poll.cutoffat)+'. Choose an open week to send reminders.':
+          waiting.length?'Awaiting a reply ('+waiting.length+'): '+waiting.map(p=>p.username).join(', '):'Everyone eligible has replied.'}</p>
+        {!closed&&poll&&<p style={{fontSize:13}}>Only players with texts enabled. Any reply, including “None”, removes a player from this list. {nudgeNote}</p>}
+        {reminder&&!closed&&waiting.length>0?<div style={{display:'grid',gap:8,marginTop:12}}>
+          <strong>Text preview · {reminder.range}</strong>
+          <p style={{whiteSpace:'pre-wrap',background:'var(--gray-100)',padding:12,borderRadius:8}}>{reminder.reminderText}</p>
+          <small>Replies are checked again before sending. A manual reminder replaces the automatic reminder for this poll.</small>
+          {btn('Confirm reminder to '+waiting.length+' player'+(waiting.length===1?'':'s'),()=>sendReminder(reminder),false,true)}
+          {btn('Cancel',()=>setPreview(null))}
+        </div>:btn('Preview reminder text',()=>reviewReminder(weekStart),!poll||closed||!waiting.length,true)}
+        {receipt&&<p role="status">{receipt}</p>}
+          <label style={{ display: 'flex', alignItems: 'center', gap: 10, minHeight: 44, cursor: 'pointer' }}>
+            <input type="checkbox" checked={nudgeOn} style={{ width: 20, height: 20, accentColor: 'var(--green)' }}
+              onChange={e => act('/api/admin/week/settings', 'PUT', { nudge_auto: e.target.checked ? '1' : '0' }, () => e.target.checked ? 'Automatic reminder is on' : 'Automatic reminder is off')} />
+            <span style={{ fontSize: 14 }}>Send the reminder automatically, {settings.nudge_hours} hours before replies close</span>
+          </label>
+      </section>
 
       {/* 1. blast */}
       <section className="card" style={card}>
@@ -127,16 +176,6 @@ export default function AdminWeek() {
           <span style={{ fontSize: 14 }}>Send it automatically every {WEEKDAYS[Number(settings.blast_day)]} at {settings.blast_time}<br /><span style={{ fontSize: 12, color: 'var(--gray-500)' }}>{autoOn ? 'On: real texts go out by themselves.' : 'Off: nothing is sent until you click.'}</span></span>
         </label>
         {week.nextBlast && <p style={{ fontSize: 13, color: 'var(--gray-700)', margin: '0 0 4px 30px' }}>{autoOn ? 'The next question goes out' : 'If you tick this, the next question goes out'} <strong>{stampDate(week.nextBlast.at)}</strong> and asks about the week of {dayDate(week.nextBlast.weekStart, 1)}.</p>}
-        <div style={{ borderTop: '1px solid var(--line)', marginTop: 14, paddingTop: 12 }}>
-          <strong style={{ fontSize: 15 }}>Remind players who haven't replied</strong>
-          <p style={{ fontSize: 13, color: 'var(--gray-500)', margin: '4px 0 8px' }}>One text to players who haven't answered at all (not players who said None). {nudgeNote}</p>
-          <label style={{ display: 'flex', alignItems: 'center', gap: 10, minHeight: 44, cursor: 'pointer' }}>
-            <input type="checkbox" checked={nudgeOn} style={{ width: 20, height: 20, accentColor: 'var(--green)' }}
-              onChange={e => act('/api/admin/week/settings', 'PUT', { nudge_auto: e.target.checked ? '1' : '0' }, () => e.target.checked ? 'Automatic reminder is on' : 'Automatic reminder is off')} />
-            <span style={{ fontSize: 14 }}>Send the reminder automatically, {settings.nudge_hours} hours before replies close</span>
-          </label>
-          <div style={{ marginTop: 8 }}>{btn('Remind them now', () => act('/api/admin/week/nudge', 'POST', { weekStart }, r => r.alreadySent ? 'Just sent. Wait a couple of minutes to send again.' : `Reminder sent to ${r.sent} players`), !week.poll)}</div>
-        </div>
       </section>
 
       {/* 2. days */}

@@ -87,7 +87,7 @@ export default function Leaderboard() {
       losses: totalG - totalW,
       winPct: totalG > 0 ? Math.round((totalW / totalG) * 100) : 0,
     };
-  }).sort((a, b) => b.winPct - a.winPct || b.totalW - a.totalW);
+  }).filter(p => Number(p.totalG) >= 20).sort((a, b) => b.winPct - a.winPct || b.totalW - a.totalW);
 
   const me = players.find(p => p.displayName === username);
   const myRank = me ? players.indexOf(me) + 1 : null;
@@ -102,7 +102,7 @@ export default function Leaderboard() {
       <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'flex-start', marginBottom: 28 }}>
         <div>
           <div className="page-title">Leaderboard</div>
-          <div className="page-subtitle">Ranked by win percentage</div>
+          <div className="page-subtitle">Ranked by win percentage · Minimum 20 completed games in the selected period</div>
         </div>
         {players.length > 0 && (
           <button className="btn btn-secondary btn-sm" onClick={() => exportCSV(players, filtered ? `_${from || 'start'}_to_${to || 'today'}` : '')}>
@@ -142,11 +142,11 @@ export default function Leaderboard() {
       {loading && <div style={{ textAlign: 'center', padding: 60, color: 'var(--gray-500)' }}>Loading...</div>}
       {error && <div style={{ color: 'var(--danger)', fontSize: 13 }}>{error}</div>}
 
-      {!loading && players.length === 0 && (
+      {!loading && !error && !backwards && players.length === 0 && (
         <div className="empty-state">
           <div className="empty-icon"><Trophy size={40} color="var(--gray-300)" /></div>
-          <div className="empty-title">{filtered ? 'No games in these dates' : 'No stats yet'}</div>
-          <div>{filtered ? 'Pick other dates, or choose All time.' : 'Complete an event with recorded games to see rankings!'}</div>
+          <div className="empty-title">No player has reached 20 games in this period</div>
+          <div>{filtered ? 'Pick other dates, or choose All time.' : 'Rankings appear after a player completes 20 games.'}</div>
         </div>
       )}
 
