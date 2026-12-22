@@ -15,6 +15,7 @@ stub('./sms', { async sendSmsToUser(user, body) {
   return 'dry_run';
 } });
 stub('./db', { async query(sql, params) {
+  if(sql.includes("state='scheduled' AND sendAt")||sql.includes('SET artStarted=NULL'))return {rows:[]};
   if(sql.startsWith('SELECT gid,playdate'))return {rows:jobs.slice()};
   if(sql.startsWith('DELETE FROM SessionRecapQueue')){jobs=jobs.filter(j=>j.gid!==params[0]);return {rows:[]};}
   if (sql.includes('FROM SubGames')) {
@@ -62,4 +63,12 @@ test('legacy queue and concurrent timers never send, even with the old flag enab
   jobs=[{gid:2,playdate:'2026-12-21'}];
   await tick();
   assert.deepEqual(sent, []);
+});
+
+test('3 PM in Chicago follows daylight saving time', () => {
+  const {centralThree}=require('./dailyRecap');
+  assert.equal(centralThree('2026-12-22').toISOString(),'2026-12-22T21:00:00.000Z');
+  assert.equal(centralThree('2026-07-21').toISOString(),'2026-07-21T20:00:00.000Z');
+  assert.equal(centralThree('2026-03-08').toISOString(),'2026-03-08T20:00:00.000Z');
+  assert.equal(centralThree('2026-11-01').toISOString(),'2026-11-01T21:00:00.000Z');
 });

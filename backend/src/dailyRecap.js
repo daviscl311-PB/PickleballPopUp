@@ -66,6 +66,8 @@ async function init(){
       started TIMESTAMPTZ NOT NULL DEFAULT now(),attempts INTEGER NOT NULL DEFAULT 0,revision INTEGER NOT NULL DEFAULT 1);
     CREATE TABLE IF NOT EXISTS RecapReview(day DATE PRIMARY KEY,scores TEXT NOT NULL,copy JSONB NOT NULL,
       state TEXT NOT NULL DEFAULT 'draft',version INTEGER NOT NULL DEFAULT 1,picture BYTEA);
+    ALTER TABLE RecapReview ADD COLUMN IF NOT EXISTS sendAt TIMESTAMPTZ,
+      ADD COLUMN IF NOT EXISTS audience JSONB, ADD COLUMN IF NOT EXISTS artStarted TIMESTAMPTZ;
     CREATE TABLE IF NOT EXISTS DailyRecapDelivery (
       PlayDate DATE NOT NULL, PlayerId TEXT NOT NULL, State TEXT NOT NULL,
       ClaimedAt TIMESTAMPTZ DEFAULT NOW(), PRIMARY KEY(PlayDate,PlayerId));
@@ -122,7 +124,7 @@ async function prepare(date,create){
   if(create&&games.length){
     const copy=draft(view);
     await db.query(`INSERT INTO RecapReview(day,scores,copy) VALUES($1,$2,$3)
-      ON CONFLICT(day) DO UPDATE SET scores=excluded.scores,copy=excluded.copy,version=RecapReview.version+1
+      ON CONFLICT(day) DO UPDATE SET scores=excluded.scores,copy=excluded.copy,artStarted=NULL,picture=NULL,version=RecapReview.version+1
       WHERE RecapReview.scores<>excluded.scores AND RecapReview.state='draft' RETURNING version`,[date,scores,JSON.stringify(copy)]);
   }
   const {rows:[review]}=await db.query('SELECT * FROM RecapReview WHERE day=$1',[date]);
@@ -152,24 +154,38 @@ async function desk(req,res,date,action){
   const loadEligible=async()=>(await db.query(`SELECT uid,username,xmin::text AS version FROM Users
     WHERE SmsOptIn AND DailyRecapPhone=PhoneNumber::text AND NULLIF(TRIM(PhoneNumber::text),'') IS NOT NULL
     AND NOT EXISTS(SELECT 1 FROM DailyRecapDelivery WHERE PlayDate=$1 AND PlayerId=uid::text) ORDER BY username`,[date])).rows;
-  const eligible=await loadEligible();
+  let eligible=await loadEligible();
   const played=new Set(view.stats.map(p=>ids.get(p.player)));
   const optional=eligible.filter(p=>!played.has(p.uid));
   let extras=optional.filter(p=>r.copy.extraIds?.includes(p.uid));
-  const rows=eligible.filter(p=>played.has(p.uid));
-  const version=()=>digest([date,scores,r.version,rows,extras]);
+
+  const version=()=>digest([date,scores,r.version,eligible]);
+  const step=r.copy.step||1;
+  const now=new Date();
+  const due=centralThree(date);
+  const canSchedule=centralDate(now)===date&&now<due;
+  if(r.state==='scheduled'&&!['preview','cancel'].includes(action))return stale();
+  if(action==='cancel'&&r.state!=='scheduled')return stale();
   if(action!=='preview' && (req.body.version!==version()||(r.state==='approved'&&!['mockup','write','illustrate','additional'].includes(action))||(r.state==='skipped'?! (action==='restore'):action==='restore')))return stale();
   const {rows:[job]}=await db.query('SELECT stage FROM RecapBuild WHERE day=$1',[date]);
-  const building=r.state==='draft'&&['queued','working'].includes(job?.stage);
-  if(building&&['test','send'].includes(action))return stale();
+  let building=r.state==='draft'&&(!!r.artstarted||['queued','working'].includes(job?.stage));
+  if(building&&action!=='preview')return stale();
   if(action==='recipients'){
     const picked=req.body.extraIds;
-    if(building||r.state!=='draft'||!Array.isArray(picked))return stale();
-    extras=optional.filter(p=>picked.includes(p.uid));
-    if(extras.length!==picked.length)return stale();
-    r.copy.extraIds=extras.map(p=>p.uid);
+    if(step!==3||!Array.isArray(picked)||!picked.length||eligible.filter(p=>picked.includes(p.uid)).length!==picked.length)return stale();
+    delete r.copy.held;
+    r.copy.selected=picked;
+    r.copy.step=4;
   }
-  const players=[...rows,...extras].map(p=>p.username);
+  if(action==='back'){
+    if(step<2||r.state!=='draft')return stale();
+    r.copy.step=step-1;
+    if(step===2)delete r.copy.art;
+  }
+  if(action==='cancel'){r.copy.step=3;delete r.copy.held;}
+  const chosen=eligible.filter(p=>r.copy.selected?r.copy.selected.includes(p.uid):played.has(p.uid));
+  const players=chosen.map(p=>p.username);
+  const previous=r.copy;
   let message='';
   if(action==='write'||action==='illustrate'){
     const {notes='',target='',tone='friendly',previous='',scene=''}=req.body;
@@ -194,7 +210,8 @@ async function desk(req,res,date,action){
       return res.status(502).json({error:'Generation failed ('+reason+'). Your current draft is unchanged.'});
     }
   }
-  if(action==='save'||action==='mockup'){
+  if(['summary','artwork','save','mockup'].includes(action)){
+    if(action==='summary'&&step!==1||action==='artwork'&&step!==2||action==='save'&&step!==1)return stale();
     const c=req.body.copy;
     if(!c||!Number.isInteger(c.which)||c.which<0||c.which>7||Object.entries({headline:65,sub:110,quip:110,roast:600}).some(([k,n])=>typeof c[k]!=='string'||c[k].length>n)||!c.headline.trim())
       return res.status(400).json({error:'Check the headline and caption lengths.'});
@@ -204,14 +221,26 @@ async function desk(req,res,date,action){
     }
     if(c.art && typeof c.art==='string' && c.art.length<90000 && /^data:image\/jpeg;base64,/.test(c.art))r.copy.art=c.art;
   }
+  if(action==='summary'){
+    r.copy.step=2;
+    delete r.copy.art;
+    r.copy.scene=r.copy.scene?.trim()||[r.copy.headline,r.copy.sub,r.copy.quip,r.copy.roast].join(' ').slice(0,350);
+    building=!!process.env.OPENAI_API_KEY&&process.env.RECAP_AI_ART==='1';
+  }
+  if(action==='artwork'){
+    for(const key of ['headline','sub','quip','summary','roast'])if((previous[key]||'')!==(r.copy[key]||''))return stale();
+    r.copy.step=3;
+  }
   if(action==='restore'&&r.scores!==scores)r.copy=draft(view);
+
+
   view.roast=r.copy.roast;
   view.summary=r.copy.summary||'';
   if(action==='mockup'){
     const sample=await cover.render({...view,review:r.copy});
-    return res.json({image:'data:image/jpeg;base64,'+sample.toString('base64')});
+    return res.json({imageHash:digest(sample.toString('base64')),image:'data:image/jpeg;base64,'+sample.toString('base64')});
   }
-  const jpg=r.picture?Buffer.from(r.picture):await cover.render({...view,review:r.copy});
+  const jpg=r.picture&&!(action==='back'&&step===3)?Buffer.from(r.picture):await cover.render({...view,review:r.copy});
   const mediaStatus=await pictureStatus();
   const listKey=list=>digest([date,scores,r.version,list]);
   if(action==='additional'){
@@ -223,7 +252,10 @@ async function desk(req,res,date,action){
     const count=await deliver(date,baseURL(),{ids,view:{...view,jpg}},new Set(selected.map(p=>p.username)),selected.filter(p=>!played.has(p.uid)),selected);
     message='Sent '+count+' of '+selected.length+' additional texts. Check the text log for details.';
   }
-  if(action==='send'||action==='test'){
+  if(action==='artwork'&&req.body.imageHash!==digest(jpg.toString('base64')))return stale();
+  if(action==='schedule'&&(!canSchedule||new Date()>=due))return res.status(409).json({error:'3 PM Central is unavailable for this date. Choose Send now.'});
+  if(['send','schedule','test'].includes(action)){
+    if(action!=='test'&&(step!==4||r.state!=='draft'||!r.picture||chosen.length!==r.copy.selected?.length))return stale();
     if(req.body.confirm!==true||req.body.imageHash!==digest(jpg.toString('base64'))||!baseURL()?.startsWith('https://'))return stale();
     if(action==='test'){
       const {rows:[cliff]}=await db.query("SELECT uid,username,phonenumber,smsoptin FROM Users WHERE lower(username)='cliff' AND uid=$1 AND smsoptin AND phonenumber IS NOT NULL",[req.user.uid]);
@@ -231,15 +263,20 @@ async function desk(req,res,date,action){
       message='Test to Cliff: '+await sendSmsToUser(cliff,'BARn Boys private test '+date+' '+new URL('/admin#recap',baseURL())+' Reply STOP to opt out.',{kind:'recap_test',mediaUrl:await picture({...view,jpg},baseURL())});
     }else if(!players.length||JSON.stringify(players)!==JSON.stringify(req.body.players))return stale();
   }
-  if(['recipients','save','skip','restore','send'].includes(action)){
-    const state=action==='send'?'approved':action==='skip'?'skipped':'draft';
-    const saved=await db.query(`UPDATE RecapReview SET state=$3,copy=$4,version=version+1,picture=$5,scores=$6
-      WHERE day=$1 AND version=$2 RETURNING version`,[date,r.version,state,JSON.stringify(r.copy),action==='send'?jpg:null,scores]);
+  if(['summary','artwork','back','cancel','recipients','save','skip','restore','send','schedule'].includes(action)){
+    const state=action==='send'?'approved':action==='schedule'?'scheduled':action==='skip'?'skipped':'draft';
+    const freeze=r.copy.step>=3||state==='approved';
+    const saved=await db.query(`UPDATE RecapReview SET state=$3,copy=$4,version=version+1,picture=$5,scores=$6,
+      sendAt=$7,audience=$8,artStarted=CASE WHEN $9 THEN now() ELSE NULL END
+      WHERE day=$1 AND version=$2 RETURNING version,artStarted`,[date,r.version,state,JSON.stringify(r.copy),freeze?jpg:null,scores,
+        state==='scheduled'?due:null,state==='scheduled'?JSON.stringify(chosen):null,action==='summary'&&building]);
     if(!saved.rows.length)return stale();
     r.version=saved.rows[0].version;
     r.state=state;
+    r.artstarted=saved.rows[0].artstarted;
+    if(action==='summary'&&building)makeArtwork(date,r.version,view,r.copy).catch(e=>console.error('Artwork:',e.name));
     if(action==='send'){
-      const count=await deliver(date,baseURL(),{ids,view:{...view,jpg}},new Set(players),extras);
+      const count=await deliver(date,baseURL(),{ids,view:{...view,jpg}},new Set(players),chosen.filter(p=>!played.has(p.uid)),chosen);
       message='Sent '+count+' of '+players.length+'. Check the text log for delivery details.';
     }
   }
@@ -252,12 +289,11 @@ async function desk(req,res,date,action){
       FROM DailyRecapDelivery d LEFT JOIN Users u ON u.uid::text=d.playerid
       WHERE d.playdate=$1 ORDER BY d.claimedat,u.username`,[date]);
     followup={history,listKey:listKey(remaining),remaining:remaining.map(({uid,username})=>({uid,username}))};
-    if(action==='send'||action==='additional'){
-      rows.splice(0,rows.length,...remaining.filter(p=>played.has(p.uid)));
-      extras=remaining.filter(p=>!played.has(p.uid)&&r.copy.extraIds?.includes(p.uid));
-    }
+    eligible=remaining;
   }
-  res.json({...view,...followup,optional:r.state==='draft'?optional.map(({uid,username})=>({uid,username,selected:extras.some(e=>e.uid===uid)})):[],reviewCode,building,buildStage:job?.stage,writer:writerReady(),artist:!!process.env.OPENAI_API_KEY&&process.env.RECAP_AI_ART==='1',mediaStatus,message,players:r.state==='approved'?[]:players,state:r.state,copy:r.copy,
+  res.json({...view,...followup,step:r.copy.step||1,canSchedule,artPending:!!r.artstarted,
+    choices:eligible.map(p=>({uid:p.uid,username:p.username,played:played.has(p.uid),selected:chosen.includes(p)})),
+    optional:r.state==='draft'?optional.map(({uid,username})=>({uid,username,selected:extras.some(e=>e.uid===uid)})):[],reviewCode,building,buildStage:job?.stage,writer:writerReady(),artist:!!process.env.OPENAI_API_KEY&&process.env.RECAP_AI_ART==='1',mediaStatus,message,players:r.state==='approved'?[]:players,state:r.state,copy:r.copy,
     image:'data:image/jpeg;base64,'+jpg.toString('base64'),imageHash,version:version()});
 }
 const baseURL=()=>process.env.PUBLIC_BASE_URL||process.env.RENDER_EXTERNAL_URL;
@@ -305,7 +341,7 @@ function mount(app){
       const {action,date=parts().ymd}=req.body;
       if(action==='subscriptions'||action==='subscribe')return await subscriptions(req,res);
       if(typeof date!=='string'||!/^\d{4}-\d\d-\d\d$/.test(date)||!Number.isFinite(Date.parse(date))||new Date(date).toISOString().slice(0,10)!==date)return res.status(400).json({error:'Invalid date'});
-      if(!['preview','mockup','write','illustrate','imageResult','additional','recipients','save','skip','restore','test','send'].includes(action))return res.status(400).json({error:'Unknown action'});
+      if(!['preview','mockup','write','illustrate','imageResult','additional','summary','artwork','back','cancel','schedule','recipients','save','skip','restore','test','send'].includes(action))return res.status(400).json({error:'Unknown action'});
       return await desk(req,res,date,action);
     }catch(e){res.status(500).json({error:'Could not process recap. Check the text log before retrying.'});}
   });
@@ -359,7 +395,44 @@ async function compactArt(scene,view){
   throw Error('Illustration too large');
 }
 
-async function tick(){
+function centralDate(now){
+  return new Intl.DateTimeFormat('sv-SE',{timeZone:'America/Chicago',year:'numeric',month:'2-digit',day:'2-digit'}).format(now);
+}
+function centralThree(day){
+  const noon=new Date(day+'T12:00:00Z');
+  const hour=Number(new Intl.DateTimeFormat('en-US',{timeZone:'America/Chicago',hour:'numeric',hourCycle:'h23'}).format(noon));
+  return new Date(noon.getTime()+(15-hour)*3600000);
+}
+async function makeArtwork(date,version,view,copy){
+  try{
+    copy.art=await compactArt(copy.scene,view);
+    delete copy.artError;
+  }catch{copy.artError=true;}
+  await db.query(`UPDATE RecapReview SET copy=$3,artStarted=NULL,version=version+1
+    WHERE day=$1 AND version=$2 AND state='draft' AND artStarted IS NOT NULL`,[date,version,JSON.stringify(copy)]);
+}
+async function dispatch(now){
+  const {rows}=await db.query(`SELECT to_char(day,'YYYY-MM-DD') AS date,version,scores,picture,audience,sendAt
+    FROM RecapReview WHERE state='scheduled' AND sendAt<=$1 ORDER BY sendAt`,[now]);
+  for(const r of rows){
+    const {view,ids,games}=await report(r.date);
+    const activeGame=await db.query(`SELECT 1 FROM Games WHERE status='in_progress' AND
+      (GameTime AT TIME ZONE 'UTC' AT TIME ZONE 'America/Chicago')::date=$1 LIMIT 1`,[r.date]);
+    const ok=!activeGame.rows.length&&r.picture&&r.audience?.length&&digest(games)===r.scores&&baseURL()?.startsWith('https://')&&
+      centralDate(now)===r.date&&now-new Date(r.sendat)<15*60000;
+    const claimed=await db.query(`UPDATE RecapReview SET version=version+1,state=$3,sendAt=NULL,audience=NULL,
+      copy=CASE WHEN $3='approved' THEN copy ELSE copy || '{"step":3,"held":true}'::jsonb END
+      WHERE day=$1 AND version=$2 AND state='scheduled' RETURNING day`,[r.date,r.version,ok?'approved':'draft']);
+    if(!ok||!claimed.rows.length)continue;
+    const active=new Set(view.stats.map(p=>ids.get(p.player)));
+    await deliver(r.date,baseURL(),{ids,view:{...view,jpg:Buffer.from(r.picture)}},
+      new Set(r.audience.map(p=>p.username)),r.audience.filter(p=>!active.has(p.uid)),r.audience);
+  }
+}
+async function tick(now=new Date()){
+  await dispatch(now);
+  await db.query(`UPDATE RecapReview SET artStarted=NULL,version=version+1,copy=copy||'{"artError":true}'::jsonb
+    WHERE state='draft' AND artStarted<now()-interval '4 minutes'`);
   if(!writerReady())return;
   const {rows:[job]}=await db.query(`UPDATE RecapBuild SET stage='working',started=now(),attempts=attempts+1
     WHERE day=(SELECT day FROM RecapBuild WHERE stage='queued' OR
@@ -375,19 +448,11 @@ async function tick(){
     if(review.copy.manual)return finish('edited');
     const text=await writeDay(view,'Write a playful roast about the leader using a verified stat. Avoid piling on anyone with a rough day. Make the scene match the joke.',view.stats[0].player,'normal');
     const copy={...draft(view),...text};
-    let stage='ready';
-    try{
-      if(process.env.RECAP_AI_ART!=='1')throw Error('Art disabled');
-      copy.art=await compactArt(text.scene,view);
-    }catch{
-      if(attempts<2)return finish('queued');
-      stage='fallback';
-    }
     const {rows}=await db.query(`UPDATE RecapReview SET copy=$3,version=version+1
       WHERE day=$1 AND version=$2 AND state='draft' AND scores=$4 AND EXISTS
       (SELECT 1 FROM RecapBuild WHERE day=$1 AND revision=$5 AND attempts=$6 AND stage='working') RETURNING version`,
       [day,review.version,JSON.stringify(copy),scores,revision,attempts]);
-    await finish(rows.length?stage:'edited');
+    await finish(rows.length?'ready':'edited');
   }catch(e){
     console.warn('Private recap preparation failed:',e.name);
     await finish(attempts<2?'queued':'failed');
@@ -423,4 +488,4 @@ async function deliver(date,base,{ids,view},allowed,extras=[],reviewed=null){
   return sent;
 }
 
-module.exports={init,mount,tick,highlights,closeSession};
+module.exports={init,mount,tick,highlights,closeSession,centralThree};
