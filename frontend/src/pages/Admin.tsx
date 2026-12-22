@@ -263,7 +263,7 @@ function RecapDesk(){
     const scene=copy.scene?.trim()||('Illustrate this pickleball recap as a playful action scene. '+[copy.headline,copy.sub,copy.quip,copy.roast].join(' ')).slice(0,350);
     void generate('illustrate',{scene});
   }
-  async function upload(file:File){
+  async function upload(file:File,writing:Partial<Copy>={}){
     setBusy(true);setConfirm('');setError('');
     try{
       const img=await createImageBitmap(file);
@@ -274,19 +274,35 @@ function RecapDesk(){
       img.close();
       for(const quality of [.85,.7,.55,.4,.25,.15]){
         const art=canvas.toDataURL('image/jpeg',quality);
-        if(art.length<90000){await previewArt({art});return;}
+        if(art.length<90000){await previewArt({...writing,art});return;}
       }
       throw Error();
-    }catch{setError('Try another JPG or PNG.');}finally{setBusy(false);}
+    }catch{setError(writing.summary?'The text is ready. Try Generate new artwork again.':'Try another JPG or PNG.');}finally{setBusy(false);}
   }
   const scenes=['Eviction','Throne','Line call','Trophy','Missed smash','Partner mix-up','Net mishap','Diving save'];
   function sceneIndex(prompt:string){
     const found=[/key|evict|rent/i,/king|throne|crown/i,/line|recount|out of bounds/i,/trophy|award|medal/i,/smash|overhead|whiff|miss/i,/partner|middle|yours|mine/i,/net|tangle/i,/div|save|fly|superman/i].findIndex(re=>re.test(prompt));
     return found<0?((copy?.which??0)+1)%8:found;
   }
+  const [writingBoth,setWritingBoth]=useState(false);
   async function generate(action:string,extra:object={}){
+    if(busy)return;
+    const combined=action==='both';
+    let writing:Partial<Copy>={};
+    setWritingBoth(combined);
     setDrawing(action==='illustrate');setBusy(true);setError('');setConfirm('');
     try{
+      if(combined){
+        writing=await apiFetch<Partial<Copy>>('/api/recap/admin',{method:'POST',body:JSON.stringify({
+          date,version:data?.version,action:'write',notes:copy?.notes||'',target:copy?.target||data?.stats[0]?.player,
+          tone:'normal',previous:copy?.roast
+        })});
+        change(writing);
+        if(!writing.scene?.trim())throw Error('No illustration prompt returned.');
+        action='illustrate';
+        extra={scene:writing.scene};
+        setDrawing(true);
+      }
       let result=await apiFetch<Copy&{image:string;job?:string}>('/api/recap/admin',{method:'POST',body:JSON.stringify({date,action,version:data?.version,...extra})});
       if(action==='illustrate'&&result.job){
         const job=result.job;
@@ -300,11 +316,14 @@ function RecapDesk(){
       if(action==='mockup'){setSample(result.image);selectPanel('');}
       else if(action==='illustrate'&&result.art){
         const bytes=Uint8Array.from(atob(result.art.split(',')[1]),ch=>ch.charCodeAt(0));
-        await upload(new File([bytes],'scene.png',{type:'image/png'}));
+        await upload(new File([bytes],'scene.png',{type:'image/png'}),writing);
       }
       else if(action==='illustrate')throw Error('No image returned. Please try again.');
       else {change(result);selectPanel('');}
-    }catch(e){setError(e instanceof Error?e.message:'Generation failed');}finally{setBusy(false);setDrawing(false)}
+    }catch(e){
+      if(combined&&writing.summary){selectPanel('');setError('Your new text is ready. Use Generate new artwork to retry the illustration.');}
+      else setError(e instanceof Error?e.message:'Generation failed');
+    }finally{setBusy(false);setDrawing(false);setWritingBoth(false)}
   }
   function rewrite(tone:number,all=false){
     if(!data||!copy)return;
@@ -421,17 +440,20 @@ function RecapDesk(){
               </>}
             </div>}
             {!(locked&&picking)&&<div style={row}>
-              {data.artist&&panel!=='Artwork'&&<button className="btn btn-secondary btn-sm" disabled={busy} onClick={draw}>{drawing?'Generating…':'Generate new artwork'}</button>}
+              {data.artist&&!panel&&<button className="btn btn-secondary btn-sm" disabled={busy} onClick={draw}>{drawing?'Generating…':'Generate new artwork'}</button>}
               {['Write','Artwork'].map(name=><button key={name} className={'btn btn-sm '+(panel===name?'btn-primary':'btn-secondary')} disabled={busy} aria-expanded={panel===name} onClick={()=>toggle(name)}>{panel===name?'Back to preview':name==='Write'?'Edit recap':'Art options'}</button>)}
             </div>}
             {panel&&<fieldset disabled={busy} style={{...stack,border:0,padding:0}}>
               {panel==='Write'?<>
         <label>{data.writer?'What happened today?':'Notable plays · copied into the summary when you rewrite all'}
           <textarea className="settings-input" style={{width:'100%',height:90}} maxLength={500} placeholder="Dan called mine, then watched the ball land between his shoes." value={copy.notes||''} onChange={e=>change({notes:e.target.value})}/></label>
-        <small>{data.writer?'AI rewrites use your notes and game stats. Review before saving.':'Local writer · use publishable notes only. Copy a prompt to ChatGPT for free-form directions.'}</small>
+        <small>{data.writer?'Include any ideas for the picture here. The AI uses your notes and scores to create a private preview.':'Local writer · use publishable notes only. Copy a prompt to ChatGPT for free-form directions.'}</small>
         <label>Roast target <select className="settings-input" value={copy.target||''} onChange={e=>change({target:e.target.value})}><option value="">Leader · {data.stats[0]?.player}</option>{data.stats.map(p=><option key={p.player}>{p.player}</option>)}</select></label>
+        {data.writer&&data.artist&&<button type="button" className="btn btn-primary" disabled={busy} onClick={()=>generate('both')}>
+          {writingBoth?(drawing?'2 of 2 · Creating artwork…':'1 of 2 · Writing recap…'):'Generate summary & artwork'}
+        </button>}
         <div style={{display:'flex',gap:8,flexWrap:'wrap'}}>
-          {['Tone down','New roast','Go harder','Rewrite all'].map((label,i)=><button key={label} className="btn btn-secondary btn-sm" onClick={()=>rewrite(i===3?1:i,i===3)}>{label}</button>)}
+          {['Tone down','New roast','Go harder','Rewrite text only'].map((label,i)=><button key={label} className="btn btn-secondary btn-sm" onClick={()=>rewrite(i===3?1:i,i===3)}>{label}</button>)}
         </div>
 
                 <details><summary style={{cursor:'pointer'}}>Edit text by hand</summary><div style={{...stack,marginTop:12}}>
@@ -439,7 +461,7 @@ function RecapDesk(){
         {(['headline','sub','quip','roast'] as const).map((key,i)=><label key={key}>{['Cover headline','Score line','Cover caption','Roast · leave blank to omit'][i]}
           <textarea className="settings-input" style={{width:'100%',height:i===3?90:58}} maxLength={[65,110,110,600][i]} value={copy[key]} onChange={e=>change({[key]:e.target.value})}/></label>)}
 
-                  <button className="btn btn-secondary btn-sm" onClick={copyPrompt}>Copy ChatGPT prompt</button>
+                  <button className="btn btn-secondary btn-sm" onClick={copyPrompt}>Copy prompt for use outside the site</button>
                 </div></details>
               </>:<>
         <label>Illustration prompt (optional)<textarea className="settings-input" style={{width:'100%',height:65}} maxLength={350} placeholder="Leave blank to use the recap, or describe a new scene." value={copy.scene||''} onChange={e=>change({scene:e.target.value})}/></label>
