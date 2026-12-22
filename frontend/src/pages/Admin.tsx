@@ -267,7 +267,16 @@ function RecapDesk(){
   async function generate(action:string,extra:object={}){
     setBusy(true);setError('');setConfirm('');
     try{
-      const result=await apiFetch<Copy&{image:string}>('/api/recap/admin',{method:'POST',body:JSON.stringify({date,action,version:data?.version,...extra})});
+      let result=await apiFetch<Copy&{image:string;job?:string}>('/api/recap/admin',{method:'POST',body:JSON.stringify({date,action,version:data?.version,...extra})});
+      if(action==='illustrate'&&result.job){
+        const job=result.job;
+        for(let i=0;i<50;i++){
+          await new Promise(resolve=>setTimeout(resolve,2000));
+          const next=await apiFetch<{art?:string}>('/api/recap/admin',{method:'POST',body:JSON.stringify({date,action:'imageResult',job})});
+          if(next.art){result.art=next.art;break;}
+        }
+        if(!result.art)throw Error('Illustration timed out.');
+      }
       if(action==='mockup')setSample(result.image);
       else if(action==='illustrate'&&result.art){
         const bytes=Uint8Array.from(atob(result.art.split(',')[1]),ch=>ch.charCodeAt(0));
