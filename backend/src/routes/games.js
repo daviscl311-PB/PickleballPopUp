@@ -535,11 +535,11 @@ router.put("/subgame/:sgid/score", requireAdmin, async (req, res) => {
 /* END SESSION */
 router.post("/:id/end", hostOrAdmin, async (req, res) => {
   try {
-    await db.query(
-      "UPDATE Games SET Status = 'completed', EndedAt = NOW() WHERE GID = $1",
-      [req.params.id]
-    );
-    res.json({ success: true });
+    const recap=require('../dailyRecap');
+    const ended=await recap.closeSession(req.params.id);
+    if(!ended)return res.status(409).json({error:'Session is not active or a game is still in progress. Refresh and finish any active game first.'});
+    res.json({ success:true, recapQueued:ended.queued });
+    if(ended.queued)recap.tick().catch(e=>console.error('Session recap:',e.message));
   } catch (e) {
     console.error(e);
     res.status(500).json({ error: "Server error" });
