@@ -37,7 +37,10 @@ export default function Results() {
   return (
     <div className="fade-in">
       <div className="no-print" style={{ marginBottom: 20 }}>
-        <div className="page-title">Results</div>
+        <div style={{display:'flex',flexWrap:'wrap',alignItems:'center',justifyContent:'space-between',gap:8}}>
+          <div className="page-title">Results</div>
+          <Link className="btn btn-primary" to="/player-analytics">Player Analytics <ChevronRight size={16}/></Link>
+        </div>
         <div className="page-subtitle">Every session's games and player stats, in the format of the monthly report</div>
       </div>
 

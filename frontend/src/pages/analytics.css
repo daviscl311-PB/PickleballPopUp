@@ -1,0 +1,96 @@
+.pa{display:grid;grid-template-columns:minmax(0,1fr);gap:16px;max-width:1020px;margin:0 auto;line-height:1.4;font-variant-numeric:tabular-nums}
+.pa :is(button,select,input),.pa-dialog button{min-height:44px;color:var(--green-dark)}
+.pa button:disabled{cursor:default}
+.pa :is(button,summary,label),.pa-dialog button{touch-action:manipulation}
+.pa :is(button,summary){font-size:14px}
+.pa .pa-top{display:flex;align-items:center;justify-content:space-between;gap:10px}
+.pa .pa-top a,.pa .pa-more{color:var(--green);font-weight:700;font-size:14px}
+.pa .pa-top a{padding:10px 0}
+.pa h2{font-family:var(--font-display);font-size:25px;line-height:1.2;overflow-wrap:anywhere}
+.pa small,.pa-dialog small{display:block;color:#535e54;font-size:13px;font-weight:400;line-height:1.45}
+.pa :is(label,summary){display:block;font-size:13px;font-weight:600;color:var(--green-dark)}
+.pa summary{cursor:pointer;display:list-item;padding:11px 0}
+.pa .settings-input{display:block;width:100%;min-width:0;max-width:100%;font-size:16px;margin-top:4px;text-overflow:ellipsis}
+.pa .pa-settings{margin:-12px 0}
+.pa-settings summary svg{vertical-align:middle;margin-right:5px}
+.pa-settings[open]{padding-bottom:15px}
+.pa-settings small{margin-top:10px}
+.pa-pair,.pa-columns,.pa-metrics{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:12px;align-items:end}
+.pa-columns{align-items:start}
+.pa-metrics{grid-template-columns:repeat(3,minmax(0,1fr));gap:8px}
+.pa-metrics div{background:var(--gray-100);border-radius:8px;padding:12px}
+.pa-metrics b{font-size:22px}
+.pa-tabs{display:grid;grid-template-columns:repeat(6,minmax(0,1fr));gap:4px;background:#e2e5dc;border-radius:12px;padding:4px;position:sticky;top:6px;z-index:4}
+.pa-tabs button{border-radius:9px;font-weight:600}
+.pa-tabs button[aria-pressed=true]{color:white;background:var(--green)}
+.pa .pa-score{background:var(--green-dark);border-radius:16px;color:#fff;display:grid;gap:16px;padding:22px 24px;text-align:left;font-size:14px}
+.pa-score .pa-top b{font-size:20px;overflow-wrap:anywhere}
+.pa-score .pa-top span{color:#dee9df;font-size:13px}
+.pa-numbers{display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:8px;color:#d6e6de;font-size:13px}
+.pa-numbers strong{display:block;font-family:var(--font-display);font-size:clamp(28px,5vw,47px);font-weight:800;line-height:1.15;color:white}
+.pa-numbers span:nth-child(2) strong{color:#dbec7e}
+.pa-track{height:6px;background:#446154;border-radius:5px;overflow:hidden}
+.pa-track i{display:block;background:#c6db55;height:100%}
+.pa-box{display:grid;gap:12px;grid-template-columns:minmax(0,1fr);background:var(--white);border:1px solid var(--line);padding:18px;border-radius:14px;min-width:0}
+details.pa-box{display:block;padding:6px 16px}
+details.pa-box p{font-size:14px;margin:10px 0}
+.pa-line{display:flex;align-items:center;gap:8px;width:100%;text-align:left;border-top:1px solid var(--line);padding:10px 0;line-height:1.4}
+.pa-line span{flex:1;overflow-wrap:anywhere}
+.pa-line strong{font-size:16px}
+.pa-line svg{color:var(--gray-500)}
+.pa-box .pa-line+.pa-line{margin-top:-12px}
+.pa-more{text-align:left}
+.pa .pa-check{display:flex;align-items:center;gap:8px;min-height:44px}
+.pa .pa-check input{height:20px;width:20px;min-height:20px}
+.pa input{accent-color:var(--green)}
+.pa-table>*{display:grid;grid-template-columns:1.5fr 1fr 1fr 1fr;gap:6px;text-align:right;width:100%;padding:12px 0;border-top:1px solid var(--line);align-items:center}
+.pa-table>div{font-size:12px;color:var(--gray-700);text-transform:uppercase}
+.pa-table>* :first-child{text-align:left;overflow-wrap:anywhere}
+.pa-table small{grid-column:1/-1;text-align:left;font-size:12px}
+.pa-gridscroll{overflow:auto;max-height:60vh;overscroll-behavior:contain;border:1px solid var(--line);border-radius:8px}
+.pa-gridscroll table{border-collapse:separate;border-spacing:2px;min-width:100%;font-size:13px}
+.pa-gridscroll th{background:#edf0e6;padding:8px;text-align:left;max-width:105px;overflow-wrap:anywhere}
+.pa-gridscroll thead th{position:sticky;top:0;z-index:2}
+.pa-gridscroll th:first-child{position:sticky;left:0;z-index:1}
+.pa-gridscroll thead th:first-child{z-index:3}
+.pa-gridscroll td{text-align:center}
+.pa-gridscroll td button{min-width:64px;width:100%;border-radius:5px;font-weight:600}
+.pa-dialog{position:fixed;inset:0;margin:auto;background:var(--white);border:none;width:min(94vw,560px);max-height:84dvh;overflow:auto;overscroll-behavior:contain;border-radius:15px;box-shadow:var(--shadow-md)}
+.pa-dialog::backdrop{background:#10291fcc}
+.pa-dialog header,.pa-dialog a{display:flex;padding:14px 18px;gap:10px;align-items:center;border-bottom:1px solid var(--line);font-size:14px}
+.pa-dialog header{position:sticky;top:0;background:#eef2e8;font-size:18px}
+.pa-dialog header button{width:44px}
+.pa-dialog div{flex:1;overflow-wrap:anywhere}
+.pa-dialog .pos{color:#156343}
+.pa-dialog .neg{color:#a33821}
+.pa-dialog>.btn{width:100%;justify-content:center}
+@media(hover:hover){.pa-line:not(:disabled):hover,.pa-table button:hover,.pa-dialog a:hover{background:var(--green-light)}}
+@media(max-width:850px){
+ .pa-columns{grid-template-columns:minmax(0,1fr)}
+ .pa-tabs{grid-template-columns:repeat(3,minmax(0,1fr));top:54px}
+ .pa-tabs button{font-size:13px}
+}
+@media(min-width:769px) and (max-width:850px){.pa-tabs{top:5px}}
+@media(max-width:520px){
+ .pa{gap:13px}
+ .pa-box{padding:14px;gap:10px}
+ .pa-box .pa-line+.pa-line{margin-top:-10px}
+ .pa .pa-score{padding:16px 14px;gap:13px}
+ .pa-numbers,.pa-score .pa-top span{font-size:12px}
+ .pa-metrics{grid-template-columns:repeat(2,minmax(0,1fr))}
+ .pa-pair{gap:8px}
+ .pa input[type=date]{padding:8px 4px;appearance:none}
+ .pa-table button{font-size:13px}
+ .pa-table>div{font-size:11px}
+ .pa-tabs button{font-size:clamp(11px,3.5vw,14px)}
+}
+.pa{scroll-margin-top:68px}
+#pa-map{scroll-margin-top:74px}
+.pa *{min-width:0}
+.pa .pa-gridscroll button{min-width:64px}
+.pa .pa-top b,.pa label{overflow-wrap:anywhere}
+.pa .pa-top{flex-wrap:wrap}
+.pa .pa-line strong{flex-shrink:0}
+.pa .pa-gridscroll th:first-child{min-width:72px}
+@media(max-width:850px){#pa-map{scroll-margin-top:172px}}
+@media(min-width:851px) and (max-width:980px){.pa-tabs button{font-size:12px}}
