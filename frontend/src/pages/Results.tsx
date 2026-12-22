@@ -41,6 +41,7 @@ export default function Results() {
         <div className="page-subtitle">Every session's games and player stats, in the format of the monthly report</div>
       </div>
 
+      {username ? <DailyRecap /> : <Link to="/login?next=%2Fhistory">Sign in for daily recaps</Link>}
       <form className="no-print results-range" onSubmit={apply}>
         <button type="button" className="btn btn-secondary btn-sm" aria-label="Previous month" disabled={!data} onClick={() => data && setRange(monthRange(data.from, -1))}><ChevronLeft size={14} /></button>
         <label>From <input type="date" className="settings-input" value={from} onChange={e => setFrom(e.target.value)} required /></label>
@@ -84,4 +85,61 @@ export default function Results() {
       ))}
     </div>
   );
+}
+
+type Recap = {
+  date: string; headline: string; awards: string[]; roast: string;
+  stats: ResultsSummary['stats']; eligible: boolean; subscribed: boolean; enabled: boolean;
+};
+
+function DailyRecap() {
+  const { username, apiFetch } = useAuth();
+  const requested = new URLSearchParams(window.location.search).get('recap') || '';
+  const [date, setDate] = useState(requested);
+  const [data, setData] = useState<Recap | null>(null);
+  const [busy, setBusy] = useState(false);
+  const [error, setError] = useState('');
+  useEffect(() => {
+    let active = true;
+    setData(null);
+    setError('');
+    apiFetch<Recap>('/api/recap' + (date ? '?date=' + encodeURIComponent(date) : ''))
+      .then(value => { if (active) setData(value); })
+      .catch(() => { if (active) setError('Could not load this recap. Try another date.'); });
+    return () => { active = false; };
+  }, [date, apiFetch]);
+
+  async function toggle() {
+    if (!data || busy) return;
+    setBusy(true);
+    setError('');
+    try {
+      const result = await apiFetch<{ subscribed: boolean }>('/api/recap', {
+        method: 'PUT', body: JSON.stringify({ subscribe: !data.subscribed }),
+      });
+      setData({ ...data, subscribed: result.subscribed });
+    } catch { setError('Preference could not be saved. Check your phone in Settings.'); }
+    finally { setBusy(false); }
+  }
+
+  return <details className="no-print" open={!!requested} style={{border:'1px solid currentColor',borderRadius:14,padding:16,marginBottom:20}}>
+    <summary style={{cursor:'pointer',fontWeight:800}}>The BARn Burner · Daily recap &amp; text preferences</summary>
+    <div style={{display:'grid',gap:14,marginTop:16,minWidth:0}}>
+      <label>Play date <input className="settings-input" type="date" disabled={busy} value={date || data?.date || ''} onChange={e=>setDate(e.target.value)} /></label>
+      {error && <p role="alert">{error}</p>}
+      {!data && !error && <span>Loading the scorebook…</span>}
+      {data && <>
+        <h2 className="report-heading">{data.headline}</h2>
+        {data.awards.map(item=><div key={item}>{item}</div>)}
+        {data.roast && <div style={{borderLeft:'4px solid #e29b32',padding:'8px 14px'}}><strong>Roast of the day</strong><p>{data.roast}</p></div>}
+        {data.stats.length > 0 && <div style={{overflowX:'auto'}}><PlayerStatsTable rows={data.stats} combined highlight={username} /></div>}
+        <strong>Daily texts · {data.subscribed ? 'Subscribed' : 'Off'}</strong>
+        <p>Get your record and a link to the group stats and roast. Up to one text per play day, starting at 2 PM Central. Message and data rates may apply. Reply STOP to stop all texts.</p>
+        {!data.enabled && <small>Preview mode. Automatic recap texts are paused.</small>}
+        {data.eligible || data.subscribed ? <button className="btn btn-secondary" disabled={busy} type="button" onClick={toggle}>
+          {busy ? 'Saving…' : data.subscribed ? 'Turn off daily recaps' : 'Subscribe to daily recap texts'}
+        </button> : <Link to="/settings">Enable scheduling texts in Settings first</Link>}
+      </>}
+    </div>
+  </details>;
 }
