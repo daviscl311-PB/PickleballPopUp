@@ -43,6 +43,12 @@ async function render(view,generate=false){
   let image;
   if(view.review?.art)image=await sharp(Buffer.from(view.review.art.split(',')[1],'base64'),{limitInputPixels:4000000}).resize(1056,704).png().toBuffer();
   if(generate&&process.env.OPENAI_API_KEY)try{image=await art(scene);}catch{console.warn('Using house illustration');}
+  if(!image&&which>=4){
+    const sheet=sharp(path.join(__dirname,'plays.jpg'));
+    const {width,height}=await sheet.metadata();
+    const w=Math.floor(width/2),h=Math.floor(height/2);
+    image=await sheet.extract({left:w*(which%2)+16,top:h*Math.floor((which-4)/2)+16,width:w-32,height:h-32}).resize(1056,704).png().toBuffer();
+  }
   if(!image)image=await sharp(path.join(__dirname,'plates.png')).extract({left:4+768*(which%2),top:4+512*Math.floor(which/2),width:760,height:504}).resize(1056,704).png().toBuffer();
   const day=new Date(view.date+'T12:00:00Z').toLocaleDateString('en-US',{weekday:'long',month:'long',day:'numeric',year:'numeric',timeZone:'UTC'});
   const rows=Math.ceil(view.stats.length/3),height=1200+rows*66;
@@ -90,4 +96,4 @@ function mount(app){
     }catch{res.sendStatus(503);}
   });
 }
-module.exports={render,stored,media,mount};
+module.exports={art,render,stored,media,mount};

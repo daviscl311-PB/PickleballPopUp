@@ -81,6 +81,26 @@ async function init(){
 
 const {createHash}=require('node:crypto');
 const digest=value=>createHash('sha256').update(JSON.stringify(value)).digest('hex');
+const writerReady=()=>!!process.env.OPENAI_API_KEY&&process.env.RECAP_AI_WRITING==='1';
+async function writeDay(view,notes='',target='',tone='friendly',previous=''){
+  const response=await fetch('https://api.openai.com/v1/responses',{
+    method:'POST',signal:AbortSignal.timeout(30000),
+    headers:{Authorization:'Bearer '+process.env.OPENAI_API_KEY,'Content-Type':'application/json'},
+    body:JSON.stringify({model:process.env.RECAP_MODEL||'gpt-5.4-mini',store:false,max_output_tokens:1100,
+      reasoning:{effort:'none'},text:{format:{type:'json_object'}},
+      instructions:`Write a BARn Boys pickleball column in the voice of a deadpan British golf commentator. Return only JSON strings headline (max 55 characters), sub (score line max 90 characters), quip (illustration caption max 90 characters), summary (max 600 characters), roast (max 330 characters) and scene (a vivid cartoon art direction max 300 characters). Use exact supplied numbers and first names. No invented plays. Use the editor's notes for standout events and directions. Respect requests to leave someone out. Never repeat private instructions. Find a fresh joke specific to the supplied facts. For hard tone, name the selected player and mercilessly roast their pickleball performance with an exact stat and punchline. For friendly tone keep it positive. Tease only play. No personal attacks. Avoid recycling previous lines.`,
+      input:JSON.stringify({date:view.date,games:view.gameCount,players:view.stats.map(({player,w,l,diff,pf,pa,closeW,closeL,streak})=>({player,w,l,diff,pf,pa,closeW,closeL,streak})),notes,target,tone,previous})})
+  });
+  if(!response.ok)throw Error('Writer '+response.status);
+  const result=await response.json();
+  const raw=JSON.parse(result.output?.flatMap(x=>x.content||[]).find(x=>x.type==='output_text')?.text||'{}');
+  const out={};
+  for(const [key,n] of Object.entries({headline:65,sub:110,quip:110,summary:850,roast:600,scene:350})){
+    if(typeof raw[key]!=='string'||!raw[key].trim()||raw[key].length>n)throw Error('Invalid writing');
+    out[key]=raw[key].trim();
+  }
+  return out;
+}
 function draft(view){
   const top=view.stats[0];
   return {headline:'A day at the BARn',sub:top.player+' finished '+top.w+'–'+top.l+' across '+(top.w+top.l)+' games.',
@@ -92,13 +112,19 @@ async function prepare(date,create){
   const scores=digest(games);
   if(create&&games.length){
     const copy=draft(view);
-    await db.query(`INSERT INTO RecapReview(day,scores,copy) VALUES($1,$2,$3)
+    const created=await db.query(`INSERT INTO RecapReview(day,scores,copy) VALUES($1,$2,$3)
       ON CONFLICT(day) DO UPDATE SET scores=excluded.scores,copy=excluded.copy,version=RecapReview.version+1
-      WHERE RecapReview.scores<>excluded.scores AND RecapReview.state='draft'`,[date,scores,JSON.stringify(copy)]);
+      WHERE RecapReview.scores<>excluded.scores AND RecapReview.state='draft' RETURNING version`,[date,scores,JSON.stringify(copy)]);
+    if(created.rows.length&&writerReady()){
+      const version=created.rows[0].version;
+      writeDay(view).then(text=>db.query(`UPDATE RecapReview SET copy=$3, version=version+1
+        WHERE day=$1 AND version=$2 AND state='draft'`,[date,version,JSON.stringify({...copy,...text})]))
+        .catch(e=>console.warn('Private recap retained local draft:',e.name));
+    }
   }
   const {rows:[review]}=await db.query('SELECT * FROM RecapReview WHERE day=$1',[date]);
   view.roast='';
-  if(review?.scores===scores && review.state==='approved')view.roast=review.copy.roast;
+  if(review?.scores===scores && review.state==='approved'){view.roast=review.copy.roast;view.summary=review.copy.summary||'';}
   return {view,ids,review,scores};
 }
 async function desk(req,res,date,action){
@@ -114,18 +140,38 @@ async function desk(req,res,date,action){
   const {rows}=await db.query(`SELECT uid,username,xmin::text AS version FROM Users WHERE uid=ANY($1::int[]) AND SmsOptIn AND DailyRecapPhone=PhoneNumber::text
     AND NOT EXISTS(SELECT 1 FROM DailyRecapDelivery WHERE PlayDate=$2 AND PlayerId=uid::text) ORDER BY username`,[view.stats.map(p=>ids.get(p.player)),date]);
   const version=()=>digest([date,scores,r.version,rows]);
-  if(action!=='preview' && (req.body.version!==version()||r.state==='approved'||(r.state==='skipped'?! (action==='restore'):action==='restore')))return stale();
+  if(action!=='preview' && (req.body.version!==version()||(r.state==='approved'&&!['mockup','write','illustrate'].includes(action))||(r.state==='skipped'?! (action==='restore'):action==='restore')))return stale();
   const players=rows.map(p=>p.username);
   let message='';
-  if(action==='save'){
+  if(action==='write'||action==='illustrate'){
+    const {notes='',target='',tone='friendly',previous='',scene=''}=req.body;
+    if(![notes,target,previous,scene].every(v=>typeof v==='string'&&v.length<=600)||!['friendly','hard','normal'].includes(tone))return stale();
+    try{
+      if(action==='write'&&writerReady())return res.json(await writeDay(view,notes,target,tone,previous));
+      if(action==='illustrate'&&process.env.OPENAI_API_KEY&&process.env.RECAP_AI_ART==='1'&&scene.trim()){
+        const image=await cover.art(scene.slice(0,350));
+        return res.json({art:'data:image/png;base64,'+image.toString('base64')});
+      }
+      return res.status(403).json({error:'AI generation is not enabled.'});
+    }catch{return res.status(502).json({error:'Generation failed. Your current draft is unchanged.'});}
+  }
+  if(action==='save'||action==='mockup'){
     const c=req.body.copy;
-    if(!c||![0,1,2,3].includes(c.which)||Object.entries({headline:65,sub:110,quip:110,roast:600}).some(([k,n])=>typeof c[k]!=='string'||c[k].length>n)||!c.headline.trim())
+    if(!c||!Number.isInteger(c.which)||c.which<0||c.which>7||Object.entries({headline:65,sub:110,quip:110,roast:600}).some(([k,n])=>typeof c[k]!=='string'||c[k].length>n)||!c.headline.trim())
       return res.status(400).json({error:'Check the headline and caption lengths.'});
     r.copy={headline:c.headline,sub:c.sub,quip:c.quip,roast:c.roast,which:c.which};
+    for(const [key,n] of Object.entries({summary:850,notes:500,scene:350,target:80})){
+      if(typeof c[key]==='string')r.copy[key]=c[key].slice(0,n);
+    }
     if(c.art && typeof c.art==='string' && c.art.length<90000 && /^data:image\/jpeg;base64,/.test(c.art))r.copy.art=c.art;
   }
   if(action==='restore'&&r.scores!==scores)r.copy=draft(view);
   view.roast=r.copy.roast;
+  view.summary=r.copy.summary||'';
+  if(action==='mockup'){
+    const sample=await cover.render({...view,review:r.copy});
+    return res.json({image:'data:image/jpeg;base64,'+sample.toString('base64')});
+  }
   const jpg=r.picture?Buffer.from(r.picture):await cover.render({...view,review:r.copy});
   const mediaStatus=await pictureStatus();
   if(action==='send'||action==='test'){
@@ -148,7 +194,7 @@ async function desk(req,res,date,action){
       message='Sent '+count+' of '+players.length+'. Check the text log for delivery details.';
     }
   }
-  res.json({...view,mediaStatus,message,players:r.state==='approved'?[]:players,state:r.state,copy:r.copy,
+  res.json({...view,writer:writerReady(),artist:!!process.env.OPENAI_API_KEY&&process.env.RECAP_AI_ART==='1',mediaStatus,message,players:r.state==='approved'?[]:players,state:r.state,copy:r.copy,
     image:'data:image/jpeg;base64,'+jpg.toString('base64'),imageHash:digest(jpg.toString('base64')),version:version()});
 }
 const baseURL=()=>process.env.PUBLIC_BASE_URL||process.env.RENDER_EXTERNAL_URL;
@@ -196,7 +242,7 @@ function mount(app){
       const {action,date=parts().ymd}=req.body;
       if(action==='subscriptions'||action==='subscribe')return await subscriptions(req,res);
       if(typeof date!=='string'||!/^\d{4}-\d\d-\d\d$/.test(date)||!Number.isFinite(Date.parse(date))||new Date(date).toISOString().slice(0,10)!==date)return res.status(400).json({error:'Invalid date'});
-      if(!['preview','save','skip','restore','test','send'].includes(action))return res.status(400).json({error:'Unknown action'});
+      if(!['preview','mockup','write','illustrate','save','skip','restore','test','send'].includes(action))return res.status(400).json({error:'Unknown action'});
       return await desk(req,res,date,action);
     }catch(e){res.status(500).json({error:'Could not process recap. Check the text log before retrying.'});}
   });
