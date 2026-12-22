@@ -1,5 +1,5 @@
 import { Breakdown, type Recap } from './Results';
-import { useEffect, useMemo, useState, type ReactNode } from 'react';
+import { useEffect, useMemo, useRef, useState, type ReactNode } from 'react';
 import { useAuth } from '../context/AuthContext';
 import { useApi, useNotification } from '../hooks/useApi';
 import type { Game } from '../types';
@@ -243,6 +243,26 @@ function RecapDesk(){
     }catch(e){setError(e instanceof Error?e.message:'Could not load recap');}
     finally{setBusy(false);}
   }
+  const previewRef=useRef<HTMLElement>(null);
+  const [drawing,setDrawing]=useState(false);
+  async function previewArt(patch:Partial<Copy>){
+    if(!copy)return;
+    const updated={...copy,...patch};
+    setConfirm('');setBusy(true);setError('');
+    try{
+      const result=await apiFetch<{image:string}>('/api/recap/admin',{method:'POST',body:JSON.stringify({date,action:'mockup',version:data?.version,copy:updated})});
+      edit(updated);setSample(result.image);selectPanel('');
+      requestAnimationFrame(()=>previewRef.current?.scrollIntoView({behavior:'smooth',block:'nearest'}));
+    }catch(e){
+      change(patch);
+      setError((e instanceof Error?e.message:'Preview failed.')+' Use Preview cover to retry without regenerating.');
+    }finally{setBusy(false)}
+  }
+  function draw(){
+    if(busy||!copy)return;
+    const scene=copy.scene?.trim()||('Illustrate this pickleball recap as a playful action scene. '+[copy.headline,copy.sub,copy.quip,copy.roast].join(' ')).slice(0,350);
+    void generate('illustrate',{scene});
+  }
   async function upload(file:File){
     setBusy(true);setConfirm('');setError('');
     try{
@@ -254,7 +274,7 @@ function RecapDesk(){
       img.close();
       for(const quality of [.85,.7,.55,.4,.25,.15]){
         const art=canvas.toDataURL('image/jpeg',quality);
-        if(art.length<90000){change({art});return;}
+        if(art.length<90000){await previewArt({art});return;}
       }
       throw Error();
     }catch{setError('Try another JPG or PNG.');}finally{setBusy(false);}
@@ -265,7 +285,7 @@ function RecapDesk(){
     return found<0?((copy?.which??0)+1)%8:found;
   }
   async function generate(action:string,extra:object={}){
-    setBusy(true);setError('');setConfirm('');
+    setDrawing(action==='illustrate');setBusy(true);setError('');setConfirm('');
     try{
       let result=await apiFetch<Copy&{image:string;job?:string}>('/api/recap/admin',{method:'POST',body:JSON.stringify({date,action,version:data?.version,...extra})});
       if(action==='illustrate'&&result.job){
@@ -282,8 +302,9 @@ function RecapDesk(){
         const bytes=Uint8Array.from(atob(result.art.split(',')[1]),ch=>ch.charCodeAt(0));
         await upload(new File([bytes],'scene.png',{type:'image/png'}));
       }
+      else if(action==='illustrate')throw Error('No image returned. Please try again.');
       else {change(result);selectPanel('');}
-    }catch(e){setError(e instanceof Error?e.message:'Generation failed');}finally{setBusy(false)}
+    }catch(e){setError(e instanceof Error?e.message:'Generation failed');}finally{setBusy(false);setDrawing(false)}
   }
   function rewrite(tone:number,all=false){
     if(!data||!copy)return;
@@ -349,7 +370,7 @@ function RecapDesk(){
         <strong>Preparing your private recap…</strong>
         <p>The summary, roast and illustration will appear here automatically. No texts have been sent.</p>
       </div>:<div style={{display:'grid',gridTemplateColumns:'repeat(auto-fit,minmax(min(100%,330px),1fr))',gap:24,alignItems:'start'}}>
-        {data.image&&<figure style={{minWidth:0,textAlign:'center'}}>
+        {data.image&&<figure ref={previewRef} style={{minWidth:0,textAlign:'center'}}>
           <img alt={sample?'Private sample cover':'Recap cover'} src={sample||data.image} style={{display:'block',width:'100%',maxWidth:480,borderRadius:8,margin:'auto'}}/>
           {dirty&&<figcaption style={{marginTop:6,fontSize:13}}>{sample?'Private preview':'Previous cover · preview to update'}</figcaption>}
         </figure>}
@@ -369,7 +390,8 @@ function RecapDesk(){
               {copy.roast&&<div style={{borderLeft:'3px solid var(--yellow)',paddingLeft:14,lineHeight:1.5}}><strong>Roast of the day</strong><p>{copy.roast}</p></div>}
             </>}
             <div style={row}>
-              {['Write','Artwork'].map(name=><button key={name} className={'btn btn-sm '+(panel===name?'btn-primary':'btn-secondary')} disabled={busy} aria-expanded={panel===name} onClick={()=>toggle(name)}>{panel===name?'Back to preview':name==='Write'?'Edit recap':'Change artwork'}</button>)}
+              {data.artist&&panel!=='Artwork'&&<button className="btn btn-secondary btn-sm" disabled={busy} onClick={draw}>{drawing?'Generating…':'Generate new artwork'}</button>}
+              {['Write','Artwork'].map(name=><button key={name} className={'btn btn-sm '+(panel===name?'btn-primary':'btn-secondary')} disabled={busy} aria-expanded={panel===name} onClick={()=>toggle(name)}>{panel===name?'Back to preview':name==='Write'?'Edit recap':'Art options'}</button>)}
             </div>
             {panel&&<fieldset disabled={busy} style={{...stack,border:0,padding:0}}>
               {panel==='Write'?<>
@@ -389,20 +411,20 @@ function RecapDesk(){
                   <button className="btn btn-secondary btn-sm" onClick={copyPrompt}>Copy ChatGPT prompt</button>
                 </div></details>
               </>:<>
-        <label>Illustration prompt<textarea className="settings-input" style={{width:'100%',height:65}} maxLength={350} placeholder="Two partners both leave a ball down the middle" value={copy.scene||''} onChange={e=>change({scene:e.target.value})}/></label>
-        {data.artist&&<button className="btn btn-secondary" disabled={!copy.scene?.trim()} onClick={()=>generate('illustrate',{scene:copy.scene})}>Generate new AI artwork</button>}
+        <label>Illustration prompt (optional)<textarea className="settings-input" style={{width:'100%',height:65}} maxLength={350} placeholder="Leave blank to use the recap, or describe a new scene." value={copy.scene||''} onChange={e=>change({scene:e.target.value})}/></label>
+        {data.artist&&<button className="btn btn-secondary" onClick={draw}>{drawing?'Generating…':'Generate new artwork'}</button>}
 
                 <details open={!data.artist}><summary style={{cursor:'pointer'}}>House scenes &amp; uploads</summary><div style={{...stack,marginTop:12}}>
-        <label>House scene <select className="settings-input" value={copy.art?'custom':copy.which} onChange={e=>change({which:Number(e.target.value),art:undefined})}>{copy.art&&<option value="custom" disabled>Custom artwork</option>}{scenes.map((name,i)=><option key={name} value={i}>{name}</option>)}</select></label>
-        <button className="btn btn-secondary" onClick={()=>change({which:sceneIndex(copy.scene||copy.notes||''),art:undefined})}>Match a house scene or cycle to next</button>
+        <label>House scene <select className="settings-input" value={copy.art?'custom':copy.which} onChange={e=>void previewArt({which:Number(e.target.value),art:undefined})}>{copy.art&&<option value="custom" disabled>Custom artwork</option>}{scenes.map((name,i)=><option key={name} value={i}>{name}</option>)}</select></label>
+        <button className="btn btn-secondary" onClick={()=>void previewArt({which:(copy.which+1)%scenes.length,art:undefined})}>Next house scene</button>
         <label>Custom illustration · landscape JPG or PNG, cropped to 3:2 <input style={{maxWidth:'100%'}} type="file" accept="image/jpeg,image/png" onChange={e=>{const file=e.target.files?.[0];if(file)void upload(file);e.target.value=''}}/></label>
 
                 </div></details>
               </>}
             </fieldset>}
-            {busy&&<p role="status">Working…</p>}
+            {busy&&<p role="status">{drawing?'Creating your illustration. Keep this page open for a minute while the cover updates.':'Working…'}</p>}
             {dirty&&<div style={{...row,...line}}>
-              <button className="btn btn-secondary btn-sm" disabled={busy||!copy.headline.trim()} onClick={()=>generate('mockup',{copy})}>Preview cover</button>
+              {!sample&&<button className="btn btn-secondary btn-sm" disabled={busy||!copy.headline.trim()} onClick={()=>generate('mockup',{copy})}>Preview cover</button>}
               {draft&&<button className="btn btn-primary" disabled={busy||!copy.headline.trim()} onClick={()=>run('save')}>Save private draft</button>}
               <button className="btn btn-secondary btn-sm" disabled={busy} onClick={discard}>Discard edits</button>
             </div>}
