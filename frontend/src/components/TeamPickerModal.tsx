@@ -23,22 +23,22 @@ export default function TeamPickerModal({ players, onClose, onStarted, apiFetch,
   const togglePlayer = (name: string, team: 1 | 2) => {
     if (team === 1) {
       if (team1.includes(name)) setTeam1(team1.filter(p => p !== name));
-      else if (!team2.includes(name)) setTeam1([...team1, name]);
+      else if (team1.length < 2 && !team2.includes(name)) setTeam1([...team1, name]);
     } else {
       if (team2.includes(name)) setTeam2(team2.filter(p => p !== name));
-      else if (!team1.includes(name)) setTeam2([...team2, name]);
+      else if (team2.length < 2 && !team1.includes(name)) setTeam2([...team2, name]);
     }
   };
 
   const handleRandomize = () => {
     const shuffled = [...names].sort(() => Math.random() - 0.5);
-    const mid = Math.ceil(shuffled.length / 2);
+    const mid = shuffled.length >= 4 ? 2 : 1;
     setTeam1(shuffled.slice(0, mid));
-    setTeam2(shuffled.slice(mid));
+    setTeam2(shuffled.slice(mid, 2 * mid));
   };
 
   const handleStart = async () => {
-    if (team1.length === 0 || team2.length === 0) { setError('Both teams need players'); return; }
+    if (!team1.length || team1.length !== team2.length) { setError('Use 1 vs 1 or 2 vs 2'); return; }
     setLoading(true);
     setError('');
     try {
@@ -87,7 +87,7 @@ export default function TeamPickerModal({ players, onClose, onStarted, apiFetch,
               {team2.length === 0 && <div style={{ fontSize: 12, color: 'var(--gray-500)' }}>No players yet</div>}
             </div>
           </div>
-          <div style={{ fontSize: 12, color: 'var(--gray-500)', marginBottom: 8 }}>Click a player to add to a team:</div>
+          <div style={{ fontSize: 12, color: 'var(--gray-500)', marginBottom: 8 }}>Pick 2 per side for doubles or 1 for singles. Tap a selected player to remove them.</div>
           <div style={{ display: 'flex', gap: 6, flexWrap: 'wrap' }}>
             {names.map(name => {
               const inT1 = team1.includes(name);
@@ -95,7 +95,7 @@ export default function TeamPickerModal({ players, onClose, onStarted, apiFetch,
               return (
                 <div key={name} style={{ display: 'flex', gap: 4 }}>
                   <button
-                    onClick={() => togglePlayer(name, 1)}
+                    disabled={!inT1 && (team1.length >= 2 || inT2)} onClick={() => togglePlayer(name, 1)}
                     style={{
                       padding: '10px 14px', minHeight: 44, borderRadius: 'var(--radius-sm)', fontSize: 14, cursor: 'pointer',
                       background: inT1 ? 'var(--green)' : 'var(--gray-100)',
@@ -104,7 +104,7 @@ export default function TeamPickerModal({ players, onClose, onStarted, apiFetch,
                     }}
                   >1: {name}</button>
                   <button
-                    onClick={() => togglePlayer(name, 2)}
+                    disabled={!inT2 && (team2.length >= 2 || inT1)} onClick={() => togglePlayer(name, 2)}
                     style={{
                       padding: '10px 14px', minHeight: 44, borderRadius: 'var(--radius-sm)', fontSize: 14, cursor: 'pointer',
                       background: inT2 ? 'var(--yellow-dark)' : 'var(--gray-100)',
@@ -130,7 +130,7 @@ export default function TeamPickerModal({ players, onClose, onStarted, apiFetch,
           <button
             type="button"
             className="btn btn-primary"
-            disabled={team1.length === 0 || team2.length === 0 || !(duration >= 1 && duration <= 180) || loading}
+            disabled={!team1.length || team1.length !== team2.length || !(duration >= 1 && duration <= 180) || loading}
             onClick={handleStart}
           >{loading ? 'Starting...' : 'Start Game'}</button>
         </div>
