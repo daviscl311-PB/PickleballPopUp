@@ -239,7 +239,7 @@ function RecapDesk(){
     setBusy(true);setError('');setConfirm('');
     try{
       const result=await apiFetch<Edition>('/api/recap/admin',{method:'POST',body:JSON.stringify({date:day||undefined,action,confirm:action===confirm,players:data?.players,version:data?.version,imageHash:data?.imageHash,copy:action==='save'?copy:undefined})});
-      setData(result);edit(result.copy);setDate(result.date);setSample('');
+      selectPanel('');setData(result);edit(result.copy);setDate(result.date);setSample('');
     }catch(e){setError(e instanceof Error?e.message:'Could not load recap');}
     finally{setBusy(false);}
   }
@@ -277,12 +277,12 @@ function RecapDesk(){
         }
         if(!result.art)throw Error('Illustration timed out.');
       }
-      if(action==='mockup')setSample(result.image);
+      if(action==='mockup'){setSample(result.image);selectPanel('');}
       else if(action==='illustrate'&&result.art){
         const bytes=Uint8Array.from(atob(result.art.split(',')[1]),ch=>ch.charCodeAt(0));
         await upload(new File([bytes],'scene.png',{type:'image/png'}));
       }
-      else change(result);
+      else {change(result);selectPanel('');}
     }catch(e){setError(e instanceof Error?e.message:'Generation failed');}finally{setBusy(false)}
   }
   function rewrite(tone:number,all=false){
@@ -309,7 +309,7 @@ function RecapDesk(){
     const roast=lines[(lines.indexOf(copy.roast)+1)%lines.length];
     const top=data.stats[0];
     const summary=[copy.notes?.trim(),top.player+' led on win percentage at '+top.w+'–'+top.l+'.',...data.awards].filter(Boolean).join(' ').slice(0,850);
-    change(all?{roast,summary,headline:who+' in the spotlight',sub:who+' finished '+record+' with '+p.pf+' points.',quip:roast.length<=110?roast:'The press conference will be held in the parking lot.',which:sceneIndex(copy.scene||copy.notes||''),art:undefined}:{roast});
+    selectPanel('');change(all?{roast,summary,headline:who+' in the spotlight',sub:who+' finished '+record+' with '+p.pf+' points.',quip:roast.length<=110?roast:'The press conference will be held in the parking lot.',which:sceneIndex(copy.scene||copy.notes||''),art:undefined}:{roast});
   }
   async function copyPrompt(){
     if(!copy||!data)return;
@@ -317,48 +317,90 @@ function RecapDesk(){
     try{await navigator.clipboard.writeText(prompt);setError('Prompt copied. Paste it in ChatGPT, then upload the illustration here.');}catch{window.prompt('Copy your ChatGPT prompt',prompt)}
   }
   useEffect(()=>{void run('preview','');},[]);
-  return <section style={{display:'grid',gap:14,gridTemplateColumns:'minmax(0,1fr)',marginTop:22}}>
-    <h2>The BARn Burner</h2>
-    <strong>Automatic recap texts are off. Only Cliff can approve and send.</strong>
-    <label>Play date <input className="settings-input" type="date" value={date} disabled={busy} onChange={e=>{setDate(e.target.value);setData(null);edit(undefined);setConfirm('');setError('');}} /></label>
-    <button className="btn btn-secondary" disabled={busy} onClick={()=>run('preview')}>{busy?'Working…':dirty?'Discard edits and reload':'Reload preview'}</button>
-    {error&&<p role="alert">{error}</p>}
-    {data&&<>
-      <div role="status"><strong>{data.state==='draft'?'Private draft · awaiting approval':data.state==='approved'?'Approved · locked':data.state==='skipped'?'Skipped · no texts':data.state}</strong>
-        {data.state==='draft'&&<p>{data.mediaStatus} · {data.players.length} eligible, unsent · {data.players.join(', ')||'No recipients'}</p>}
-        {data.message&&<p>{data.message}</p>}
+  const [panel,selectPanel]=useState('');
+  const locked=data?.state==='approved';
+  const draft=data?.state==='draft';
+  const row={display:'flex',alignItems:'center',gap:8,flexWrap:'wrap' as const};
+  const stack={display:'grid',gap:12,minWidth:0,gridTemplateColumns:'minmax(0,1fr)'};
+  const line={borderTop:'1px solid var(--line)',paddingTop:14};
+  function toggle(name:string){selectPanel(panel===name?'':name);setConfirm('');setError('')}
+  function discard(){edit(data?.copy);setSample('');setConfirm('');setError('');selectPanel('')}
+  return <section style={{...stack,gap:18,marginTop:24}}>
+    <header style={{...row,justifyContent:'space-between'}}>
+      <h2>The BARn Burner</h2>
+      <div style={row}>
+        <input aria-label="Play date" className="settings-input" style={{width:'auto'}} type="date" value={date} disabled={busy} onChange={e=>{
+          const day=e.target.value;
+          if(dirty&&!window.confirm('Discard these edits and switch dates?'))return;
+          discard();setDate(day);setData(null);edit(undefined);
+          if(day&&day.length===10)void run('preview',day);
+        }}/>
+        {!dirty&&<button className="btn btn-secondary btn-sm" disabled={busy||!date} onClick={()=>run('preview')}>Refresh</button>}
       </div>
-      {data.state==='skipped'&&<button className="btn btn-secondary" disabled={busy} onClick={()=>run('restore')}>Restore private draft</button>}
-      {copy&&['draft','approved'].includes(data.state)&&<fieldset disabled={busy} style={{display:'grid',gap:10,minWidth:0,border:0,padding:0}}>
-        {data.state==='approved'&&<strong>Practice mode · previews here cannot change or resend the approved recap.</strong>}
-        <label>{data.writer?'Writing prompt and notable plays':'Notable plays · copied into the summary when you rewrite all'}
+    </header>
+    {!data&&<p role="status">{busy?'Loading recap…':error||'Choose a play date.'}</p>}
+    {data&&<>
+      <div style={{display:'grid',gridTemplateColumns:'repeat(auto-fit,minmax(min(100%,330px),1fr))',gap:24,alignItems:'start'}}>
+        {data.image&&<figure style={{minWidth:0,textAlign:'center'}}>
+          <img alt={sample?'Private sample cover':'Recap cover'} src={sample||data.image} style={{display:'block',width:'100%',maxWidth:480,borderRadius:8,margin:'auto'}}/>
+          {dirty&&<figcaption style={{marginTop:6,fontSize:13}}>{sample?'Private preview':'Previous cover · preview to update'}</figcaption>}
+        </figure>}
+        <div style={{...stack,gap:16}}>
+          <div role="status" style={row}>
+            <span className="badge badge-green">{draft?'Private draft':locked?'Approved · locked':data.state==='skipped'?'Skipped':data.state}</span>
+            <small>{draft?'Manual approval only':locked?'Changes here are practice only.':'Automatic texts off'}</small>
+          </div>
+          {data.message&&<p>{data.message}</p>}
+          {error&&<p role="alert">{error}</p>}
+          {data.state==='skipped'&&<button className="btn btn-secondary" disabled={busy} onClick={()=>run('restore')}>Restore private draft</button>}
+          {copy&&(draft||locked)&&<>
+            {!panel&&<>
+              <p style={{lineHeight:1.55,whiteSpace:'pre-wrap'}}>{copy.summary||data.headline}</p>
+              {copy.roast&&<div style={{borderLeft:'3px solid var(--yellow)',paddingLeft:14,lineHeight:1.5}}><strong>Roast of the day</strong><p>{copy.roast}</p></div>}
+            </>}
+            <div style={row}>
+              {['Write','Artwork'].map(name=><button key={name} className={'btn btn-sm '+(panel===name?'btn-primary':'btn-secondary')} disabled={busy} aria-expanded={panel===name} onClick={()=>toggle(name)}>{panel===name?'Back to preview':name==='Write'?'Edit recap':'Change artwork'}</button>)}
+            </div>
+            {panel&&<fieldset disabled={busy} style={{...stack,border:0,padding:0}}>
+              {panel==='Write'?<>
+        <label>{data.writer?'What happened today?':'Notable plays · copied into the summary when you rewrite all'}
           <textarea className="settings-input" style={{width:'100%',height:90}} maxLength={500} placeholder="Dan called mine, then watched the ball land between his shoes." value={copy.notes||''} onChange={e=>change({notes:e.target.value})}/></label>
         <small>{data.writer?'AI rewrites use your notes and game stats. Review before saving.':'Local writer · use publishable notes only. Copy a prompt to ChatGPT for free-form directions.'}</small>
         <label>Roast target <select className="settings-input" value={copy.target||''} onChange={e=>change({target:e.target.value})}><option value="">Leader · {data.stats[0]?.player}</option>{data.stats.map(p=><option key={p.player}>{p.player}</option>)}</select></label>
         <div style={{display:'flex',gap:8,flexWrap:'wrap'}}>
           {['Tone down','New roast','Go harder','Rewrite all'].map((label,i)=><button key={label} className="btn btn-secondary btn-sm" onClick={()=>rewrite(i===3?1:i,i===3)}>{label}</button>)}
         </div>
+
+                <details><summary style={{cursor:'pointer'}}>Edit text by hand</summary><div style={{...stack,marginTop:12}}>
         <label>Daily summary<textarea className="settings-input" style={{width:'100%',height:100}} maxLength={850} value={copy.summary||''} onChange={e=>change({summary:e.target.value})}/></label>
         {(['headline','sub','quip','roast'] as const).map((key,i)=><label key={key}>{['Cover headline','Score line','Cover caption','Roast · leave blank to omit'][i]}
           <textarea className="settings-input" style={{width:'100%',height:i===3?90:58}} maxLength={[65,110,110,600][i]} value={copy[key]} onChange={e=>change({[key]:e.target.value})}/></label>)}
-        <label>Custom illustration · landscape JPG or PNG, cropped to 3:2 <input style={{maxWidth:'100%'}} type="file" accept="image/jpeg,image/png" onChange={e=>{const file=e.target.files?.[0];if(file)void upload(file);e.target.value=''}}/></label>
+
+                  <button className="btn btn-secondary btn-sm" onClick={copyPrompt}>Copy ChatGPT prompt</button>
+                </div></details>
+              </>:<>
         <label>Illustration prompt<textarea className="settings-input" style={{width:'100%',height:65}} maxLength={350} placeholder="Two partners both leave a ball down the middle" value={copy.scene||''} onChange={e=>change({scene:e.target.value})}/></label>
+        {data.artist&&<button className="btn btn-secondary" disabled={!copy.scene?.trim()} onClick={()=>generate('illustrate',{scene:copy.scene})}>Generate new AI artwork</button>}
+
+                <details open={!data.artist}><summary style={{cursor:'pointer'}}>House scenes &amp; uploads</summary><div style={{...stack,marginTop:12}}>
         <label>House scene <select className="settings-input" value={copy.art?'custom':copy.which} onChange={e=>change({which:Number(e.target.value),art:undefined})}>{copy.art&&<option value="custom" disabled>Custom artwork</option>}{scenes.map((name,i)=><option key={name} value={i}>{name}</option>)}</select></label>
         <button className="btn btn-secondary" onClick={()=>change({which:sceneIndex(copy.scene||copy.notes||''),art:undefined})}>Match a house scene or cycle to next</button>
-        {data.artist&&<button className="btn btn-secondary" disabled={!copy.scene?.trim()} onClick={()=>generate('illustrate',{scene:copy.scene})}>Generate new AI artwork</button>}
-        <button className="btn btn-secondary" onClick={copyPrompt}>Copy writing and art prompt for ChatGPT</button>
-        <button className="btn btn-secondary" disabled={!copy.headline.trim()} onClick={()=>generate('mockup',{copy})}>Preview cover without saving</button>
-        {sample&&<img style={{width:'100%',maxWidth:540}} src={sample} alt="Private sample cover"/>}
-        {data.state==='draft'&&<button className="btn btn-primary" disabled={!dirty||!copy.headline.trim()} onClick={()=>run('save')}>Save and preview privately</button>}
-      </fieldset>}
-      {dirty?<strong>{data.state==='approved'?'Practice changes only. Reload to return to the approved version.':'Save your changes to enable approval.'}</strong>:<>
-        {data.image&&<img alt="Recap cover" src={data.image} style={{width:'100%',maxWidth:540,margin:'auto'}}/>}
-        <Breakdown data={data}/>
-        {data.state==='draft'&&<>
-          <small>Each player receives their own record and a link to the approved recap. The cover is attached when MMS is available. The roast appears on the linked page.</small>
+        <label>Custom illustration · landscape JPG or PNG, cropped to 3:2 <input style={{maxWidth:'100%'}} type="file" accept="image/jpeg,image/png" onChange={e=>{const file=e.target.files?.[0];if(file)void upload(file);e.target.value=''}}/></label>
+
+                </div></details>
+              </>}
+            </fieldset>}
+            {busy&&<p role="status">Working…</p>}
+            {dirty&&<div style={{...row,...line}}>
+              <button className="btn btn-secondary btn-sm" disabled={busy||!copy.headline.trim()} onClick={()=>generate('mockup',{copy})}>Preview cover</button>
+              {draft&&<button className="btn btn-primary" disabled={busy||!copy.headline.trim()} onClick={()=>run('save')}>Save private draft</button>}
+              <button className="btn btn-secondary btn-sm" disabled={busy} onClick={discard}>Discard edits</button>
+            </div>}
+            {draft&&!dirty&&!panel&&<div style={{...stack,...line}}>
+              <small>{data.mediaStatus} · {data.players.join(', ')||'No eligible recipients'}</small>
           <div style={{display:'flex',gap:8,flexWrap:'wrap'}}>
-            <button className="btn btn-secondary" disabled={busy} onClick={()=>run('skip')}>Skip this day</button>
-            <button className="btn btn-secondary" disabled={busy} onClick={()=>setConfirm('test')}>Test to Cliff only</button>
+            <button className="btn btn-secondary" disabled={busy} onClick={()=>run('skip')}>Skip day</button>
+            <button className="btn btn-secondary" disabled={busy} onClick={()=>setConfirm('test')}>Test to me</button>
             <button className="btn btn-primary" disabled={busy||!data.players.length} onClick={()=>setConfirm('send')}>Approve &amp; send to {data.players.length}</button>
           </div>
           {confirm&&<div role="alert">
@@ -366,10 +408,18 @@ function RecapDesk(){
             <button className="btn btn-secondary" onClick={()=>setConfirm('')}>Cancel</button>
             <button className="btn btn-primary" disabled={busy} onClick={()=>run(confirm)}>{confirm==='test'?'Confirm private test':'Confirm approval and send'}</button>
           </div>}
-        </>}
-      </>}
+
+            </div>}
+          </>}
+        </div>
+      </div>
+      {!!data.stats.length&&<details style={line}><summary style={{cursor:'pointer',fontWeight:600}}>Game stats &amp; awards</summary>
+        <div style={{marginTop:12}}><Breakdown data={{...data,roast:'',summary:'',published:false}}/></div>
+      </details>}
     </>}
-    <SubscriptionPanel refresh={()=>{setConfirm('');setData(null);void run('preview');}} />
+    <details style={line}><summary style={{cursor:'pointer',fontWeight:600}}>Manage text subscriptions</summary>
+      <SubscriptionPanel refresh={()=>{setConfirm('');if(!dirty&&!busy)void run('preview')}} />
+    </details>
   </section>;
 }
 
