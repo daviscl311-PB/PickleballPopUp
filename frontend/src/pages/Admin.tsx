@@ -221,8 +221,8 @@ export default function Admin() {
   );
 }
 
-type Copy={notes?:string;scene?:string;summary?:string;target?:string;headline:string;sub:string;quip:string;roast:string;which:number;art?:string};
-type Edition=Recap & {history?:{username:string;state:string}[];remaining?:{uid:number;username:string}[];listKey?:string;optional?:{uid:number;username:string;selected:boolean}[];building?:boolean;buildStage?:string;reviewCode?:string;writer:boolean;artist:boolean;mediaStatus:string;players:string[];state:string;copy?:Copy;image:string;imageHash:string;version:string;message:string};
+type Copy={held?:boolean;artError?:boolean;notes?:string;scene?:string;summary?:string;target?:string;headline:string;sub:string;quip:string;roast:string;which:number;art?:string};
+type Edition=Recap & {step?:number;artPending?:boolean;canSchedule?:boolean;choices?:{uid:number;username:string;played:boolean;selected:boolean}[];history?:{username:string;state:string}[];remaining?:{uid:number;username:string}[];listKey?:string;optional?:{uid:number;username:string;selected:boolean}[];building?:boolean;buildStage?:string;reviewCode?:string;writer:boolean;artist:boolean;mediaStatus:string;players:string[];state:string;copy?:Copy;image:string;imageHash:string;version:string;message:string};
 function RecapDesk(){
   const {apiFetch}=useAuth();
   const [date,setDate]=useState('');
@@ -231,6 +231,7 @@ function RecapDesk(){
   const [confirm,setConfirm]=useState('');
   const [busy,setBusy]=useState(false);
   const [error,setError]=useState('');
+  const [previewHash,setPreviewHash]=useState('');
   const [sample,setSample]=useState('');
   const dirty=JSON.stringify(copy)!==JSON.stringify(data?.copy);
   function change(patch:Partial<Copy>){setSample('');setConfirm('');edit(c=>c&&({...c,...patch}));}
@@ -238,8 +239,8 @@ function RecapDesk(){
     if(busy)return;
     setBusy(true);setError('');setConfirm('');
     try{
-      const result=await apiFetch<Edition>('/api/recap/admin',{method:'POST',body:JSON.stringify({date:day||undefined,action,extraIds,listKey:data?.listKey,names:data?.remaining?.filter(p=>extraIds?.includes(p.uid)).map(p=>p.username),confirm:action===confirm,players:data?.players,version:data?.version,imageHash:data?.imageHash,copy:action==='save'?copy:undefined})});
-      setPicking(false);selectPanel('');setData(result);edit(result.copy);setDate(result.date);setSample('');
+      const result=await apiFetch<Edition>('/api/recap/admin',{method:'POST',body:JSON.stringify({date:day||undefined,action,extraIds,listKey:data?.listKey,names:data?.remaining?.filter(p=>extraIds?.includes(p.uid)).map(p=>p.username),confirm:action===confirm,players:data?.players,version:data?.version,imageHash:action==='artwork'&&sample?previewHash:data?.imageHash,copy:['save','summary','artwork'].includes(action)?copy:undefined})});
+      setExtraIds(result.choices?.filter(p=>p.selected).map(p=>p.uid)||[]);setPicking(false);selectPanel('');setData(result);edit(result.copy);setDate(result.date);setSample('');
     }catch(e){setError(e instanceof Error?e.message:'Could not load recap');}
     finally{setBusy(false);}
   }
@@ -250,8 +251,8 @@ function RecapDesk(){
     const updated={...copy,...patch};
     setConfirm('');setBusy(true);setError('');
     try{
-      const result=await apiFetch<{image:string}>('/api/recap/admin',{method:'POST',body:JSON.stringify({date,action:'mockup',version:data?.version,copy:updated})});
-      edit(updated);setSample(result.image);selectPanel('');
+      const result=await apiFetch<{image:string;imageHash:string}>('/api/recap/admin',{method:'POST',body:JSON.stringify({date,action:'mockup',version:data?.version,copy:updated})});
+      edit(updated);setPreviewHash(result.imageHash);setSample(result.image);selectPanel('');
       requestAnimationFrame(()=>previewRef.current?.scrollIntoView({behavior:'smooth',block:'nearest'}));
     }catch(e){
       change(patch);
@@ -358,8 +359,8 @@ function RecapDesk(){
   }
   useEffect(()=>{void run('preview',new URLSearchParams(window.location.search).get('day')||'');},[]);
   useEffect(()=>{
-    if(!data?.building||busy||dirty||error)return;
-    const timer=setTimeout(()=>void run('preview',date),5000);
+    if((!data?.building&&data?.state!=='scheduled')||busy||dirty||error)return;
+    const timer=setTimeout(()=>void run('preview',date),data?.state==='scheduled'?30000:5000);
     return ()=>clearTimeout(timer);
   },[data,busy,dirty,date,error]);
   const [picking,setPicking]=useState(false);
@@ -368,6 +369,8 @@ function RecapDesk(){
   const locked=data?.state==='approved';
   const additional=data?.remaining?.filter(p=>extraIds.includes(p.uid))||[];
   const draft=data?.state==='draft';
+  const scheduled=data?.state==='scheduled';
+  const step=data?.step||1;
   const row={display:'flex',alignItems:'center',gap:8,flexWrap:'wrap' as const};
   const stack={display:'grid',gap:12,minWidth:0,gridTemplateColumns:'minmax(0,1fr)'};
   const line={borderTop:'1px solid var(--line)',paddingTop:14};
@@ -388,7 +391,126 @@ function RecapDesk(){
     </header>
     {!data&&<p role="status">{busy?'Loading recap…':error||'Choose a play date.'}</p>}
     {data&&<>
-      {data.building?<div role="status" style={{...stack,padding:22,background:'var(--green-light)',borderRadius:10}}>
+      {(draft||scheduled)&&copy?<article style={{...stack,gap:20,maxWidth:820,width:'100%',margin:'auto'}}>
+        <ol aria-label="Recap progress" style={{display:'grid',gridTemplateColumns:'repeat(4,minmax(0,1fr))',gap:4,listStyle:'none'}}>
+          {['Summary','Artwork','Recipients','Delivery'].map((label,i)=><li key={label} aria-current={step===i+1?'step':undefined}
+            style={{padding:'10px 0',textAlign:'center',borderRadius:6,fontWeight:600,fontSize:'clamp(11px,2vw,14px)',background:step===i+1?'var(--green)':step>i+1?'var(--green-light)':'var(--gray-100)',color:step===i+1?'white':'var(--green)'}}>
+            {step>i+1?'✓':i+1} {label}</li>)}
+        </ol>
+        {error&&<p role="alert" style={{color:'var(--danger)'}}>{error}</p>}
+        {data.building?<p role="status" style={{padding:20,background:'var(--green-light)'}}>{data.artPending?'Summary approved. Creating your illustration…':'Writing the summary and roast…'} This page refreshes automatically.</p>:scheduled?<div style={stack}>
+          <h2>Scheduled for 3 PM Central</h2>
+          <p>{date} · {data.players.join(', ')}</p>
+          <p>Only the approved list can receive this recap. Anyone who opts out will be skipped.</p>
+          <button disabled={busy} className="btn btn-secondary" onClick={()=>run('cancel')}>Cancel scheduled send &amp; edit recipients</button>
+        </div>:<>
+          {step===1&&<>
+            <h2>Review the summary &amp; roast</h2>
+            {data.buildStage==='failed'&&<p role="alert">Automatic writing failed. Rewrite or edit the draft below.</p>}
+            <div style={{...stack,lineHeight:1.5}}>
+              <strong>{copy.headline}</strong><p>{copy.summary||data.headline}</p>
+              {copy.roast&&<div style={{paddingLeft:14,borderLeft:'3px solid var(--yellow)'}}><strong>Roast of the day</strong><p>{copy.roast}</p></div>}
+              <small>Cover lines · {copy.sub} {copy.quip}</small>
+            </div>
+            <button className="btn btn-secondary" disabled={busy} onClick={()=>toggle('Write')}>{panel?'Close editor':'Edit or rewrite'}</button>
+            {panel==='Write'&&<fieldset disabled={busy} style={{...stack,border:0}}>
+        <label>{data.writer?'What happened today?':'Notable plays · copied into the summary when you rewrite all'}
+          <textarea className="settings-input" style={{width:'100%',height:90}} maxLength={500} placeholder="Dan called mine, then watched the ball land between his shoes." value={copy.notes||''} onChange={e=>change({notes:e.target.value})}/></label>
+        <small>{data.writer?'Choose a rewrite below to apply your notes. Artwork waits for approval.':'Local writer · use publishable notes only. Copy a prompt to ChatGPT for free-form directions.'}</small>
+        <label>Roast target <select className="settings-input" value={copy.target||''} onChange={e=>change({target:e.target.value})}><option value="">Leader · {data.stats[0]?.player}</option>{data.stats.map(p=><option key={p.player}>{p.player}</option>)}</select></label>
+        <div style={{display:'flex',gap:8,flexWrap:'wrap'}}>
+          {['Tone down','New roast','Go harder','Rewrite text only'].map((label,i)=><button key={label} className="btn btn-secondary btn-sm" onClick={()=>rewrite(i===3?1:i,i===3)}>{label}</button>)}
+        </div>
+
+                <details><summary style={{cursor:'pointer'}}>Edit the summary, roast and headline</summary><div style={{...stack,marginTop:12}}>
+        <label>Daily summary<textarea className="settings-input" style={{width:'100%',height:100}} maxLength={850} value={copy.summary||''} onChange={e=>change({summary:e.target.value})}/></label>
+        {(['headline','sub','quip','roast'] as const).map((key,i)=><label key={key}>{['Cover headline','Score line','Cover caption','Roast · leave blank to omit'][i]}
+          <textarea className="settings-input" style={{width:'100%',height:i===3?90:58}} maxLength={[65,110,110,600][i]} value={copy[key]} onChange={e=>change({[key]:e.target.value})}/></label>)}
+
+                  <button className="btn btn-secondary btn-sm" onClick={copyPrompt}>Copy prompt for use outside the site</button>
+                </div></details>
+
+            </fieldset>}
+            <label>Artwork direction (optional)<textarea className="settings-input" maxLength={350} placeholder="Describe the scene or let the recap guide it" value={copy.scene||''} onChange={e=>change({scene:e.target.value})}/></label>
+            <div style={{...row,...line,justifyContent:'space-between'}}>
+              <button className="btn btn-secondary btn-sm" disabled={busy} onClick={()=>run('skip')}>Skip day</button>
+              <button className="btn btn-primary" disabled={busy||!copy.headline.trim()} onClick={()=>run('summary')}>Approve summary &amp; generate artwork →</button>
+            </div>
+          </>}
+          {step===2&&<>
+            <h2>Review the artwork</h2>
+            {copy.artError&&!sample&&<p role="alert">AI artwork was unavailable. This is a house illustration. Regenerate or choose another.</p>}
+            <figure ref={previewRef}><img src={sample||data.image} alt="Private recap cover" style={{display:'block',width:'100%',maxWidth:500,margin:'auto',borderRadius:8}}/></figure>
+            <div style={row}>
+              {data.artist&&<button className="btn btn-secondary" disabled={busy} onClick={draw}>Regenerate artwork</button>}
+              <button className="btn btn-secondary" disabled={busy} onClick={()=>toggle('Artwork')}>{panel?'Close options':'Art options'}</button>
+            </div>
+            {panel==='Artwork'&&<fieldset disabled={busy} style={{...stack,border:0}}>
+        <label>Illustration prompt (optional)<textarea className="settings-input" style={{width:'100%',height:65}} maxLength={350} placeholder="Leave blank to use the recap, or describe a new scene." value={copy.scene||''} onChange={e=>change({scene:e.target.value})}/></label>
+        {data.artist&&<button className="btn btn-secondary" onClick={draw}>{drawing?'Generating…':'Generate new artwork'}</button>}
+
+                <details open={!data.artist}><summary style={{cursor:'pointer'}}>House scenes &amp; uploads</summary><div style={{...stack,marginTop:12}}>
+        <label>House scene <select className="settings-input" value={copy.art?'custom':copy.which} onChange={e=>void previewArt({which:Number(e.target.value),art:undefined})}>{copy.art&&<option value="custom" disabled>Custom artwork</option>}{scenes.map((name,i)=><option key={name} value={i}>{name}</option>)}</select></label>
+        <button className="btn btn-secondary" onClick={()=>void previewArt({which:(copy.which+1)%scenes.length,art:undefined})}>Next house scene</button>
+        <label>Custom illustration · landscape JPG or PNG, cropped to 3:2 <input style={{maxWidth:'100%'}} type="file" accept="image/jpeg,image/png" onChange={e=>{const file=e.target.files?.[0];if(file)void upload(file);e.target.value=''}}/></label>
+
+                </div></details>
+
+            </fieldset>}
+            <div style={{...row,...line,justifyContent:'space-between'}}>
+              <button className="btn btn-secondary" disabled={busy} onClick={()=>run('back')}>← Summary</button>
+              {dirty&&!sample?<button className="btn btn-primary" disabled={busy} onClick={draw}>Generate updated artwork</button>:
+              <button className="btn btn-primary" disabled={busy} onClick={()=>run('artwork')}>Approve artwork &amp; choose recipients →</button>}
+            </div>
+          </>}
+          {step===3&&<>
+            <h2>Choose recipients · {extraIds.length} selected</h2>
+            {copy.held&&<p role="alert">Scheduled send held. Review the recipient list and choose when to send again.</p>}
+            <p>Only subscribed players with texts enabled who haven’t already been sent this recap are listed.</p>
+            {[true,false].map(played=>{
+              const group=data.choices?.filter(p=>p.played===played)||[];
+              return <fieldset key={String(played)} disabled={busy} style={{...stack,border:'1px solid var(--line)',borderRadius:10,padding:14}}>
+                <legend style={{fontWeight:600}}>{played?'Played that day':'Other subscribers'}</legend>
+                {!group.length&&<small>No eligible subscribers</small>}
+                <div style={{display:'grid',gridTemplateColumns:'repeat(auto-fit,minmax(130px,1fr))',gap:8}}>
+                  {group.map(p=><label key={p.uid} style={{...row,padding:10,minHeight:44,borderRadius:6,background:extraIds.includes(p.uid)?'var(--green-light)':'var(--gray-100)'}}>
+                    <input type="checkbox" checked={extraIds.includes(p.uid)} style={{width:19,height:19,accentColor:'var(--green)'}}
+                      onChange={e=>setExtraIds(e.target.checked?[...extraIds,p.uid]:extraIds.filter(id=>id!==p.uid))}/>{p.username}
+                  </label>)}
+                </div>
+              </fieldset>
+            })}
+            <div style={{...row,...line,justifyContent:'space-between'}}>
+              <button className="btn btn-secondary" disabled={busy} onClick={()=>run('back')}>← Artwork</button>
+              <button className="btn btn-primary" disabled={busy||!extraIds.length} onClick={()=>run('recipients',date,extraIds)}>Review delivery →</button>
+            </div>
+          </>}
+          {step===4&&<>
+            <h2>Send to {data.players.length} {data.players.length===1?'subscriber':'subscribers'}</h2>
+            <p>{data.players.join(', ')}</p>
+            <small>{date} · {data.mediaStatus} · Review code {data.reviewCode}</small>
+            <details><summary style={{cursor:'pointer'}}>Review approved recap</summary><p>{copy.summary}</p><p>{copy.roast}</p>
+              <img src={data.image} alt="Approved cover" style={{width:'100%',maxWidth:450}}/></details>
+            {!confirm?<><div style={row}>
+              <button className="btn btn-primary" disabled={busy||!data.players.length} onClick={()=>setConfirm('send')}>Send now</button>
+              <button className="btn btn-primary" disabled={busy||!data.canSchedule||!data.players.length} onClick={()=>setConfirm('schedule')}>Schedule for 3 PM Central</button>
+            </div>
+            {!data.canSchedule&&<small>Scheduling is available before 3 PM Central on the play date only.</small>}
+            <div style={{...line,...row,justifyContent:'space-between'}}>
+              <button className="btn btn-secondary" disabled={busy} onClick={()=>run('back')}>← Recipients</button>
+              <button className="btn btn-secondary" disabled={busy} onClick={()=>setConfirm('test')}>Test to me</button>
+            </div></>:<div role="alert" style={stack}>
+              <strong>{confirm==='test'?'Send a test only to Cliff?':(confirm==='schedule'?'Approve delivery at 3 PM Central on '+date:'Publish and text now')+' to '+data.players.join(', ')+'?'}</strong>
+              <div style={row}>
+                <button className="btn btn-secondary" onClick={()=>setConfirm('')}>Cancel</button>
+                <button className="btn btn-primary" disabled={busy} onClick={()=>run(confirm)}>{confirm==='schedule'?'Confirm 3 PM delivery':confirm==='test'?'Confirm test':'Confirm and send now'}</button>
+              </div>
+            </div>}
+          </>}
+          {busy&&<p role="status">{drawing?'Generating artwork…':'Working…'}</p>}
+        </>}
+      </article>:
+      data.building?<div role="status" style={{...stack,padding:22,background:'var(--green-light)',borderRadius:10}}>
         <strong>Preparing your private recap…</strong>
         <p>The summary, roast and illustration will appear here automatically. No texts have been sent.</p>
       </div>:<div style={{display:'grid',gridTemplateColumns:'repeat(auto-fit,minmax(min(100%,330px),1fr))',gap:24,alignItems:'start'}}>
@@ -399,7 +521,7 @@ function RecapDesk(){
         <div style={{...stack,gap:16}}>
           <div role="status" style={row}>
             <span className="badge badge-green">{draft?'Private draft':locked?'Approved · locked':data.state==='skipped'?'Skipped':data.state}</span>
-            <small>{draft?'Manual approval only':locked?'Changes here are practice only.':'Automatic texts off'}</small>
+            <small>{draft?'Manual approval only':locked?'This recap is locked. Add recipients sends the original. Edits are practice only.':'Automatic texts off'}</small>
           </div>
           {draft&&!dirty&&data.buildStage==='failed'&&<p role="alert">AI generation failed. Use Edit recap and Change artwork to retry.</p>}
           {draft&&!dirty&&data.buildStage==='fallback'&&!copy?.art&&<p>Using a house illustration. Choose Change artwork to retry AI.</p>}
@@ -439,10 +561,11 @@ function RecapDesk(){
                 </>}
               </>}
             </div>}
-            {!(locked&&picking)&&<div style={row}>
+            {!picking&&<details open={dirty||!!panel}><summary style={{cursor:'pointer',fontWeight:600}}>Practice edits · preview only</summary>
+            <div style={{...row,marginTop:12}}>
               {data.artist&&!panel&&<button className="btn btn-secondary btn-sm" disabled={busy} onClick={draw}>{drawing?'Generating…':'Generate new artwork'}</button>}
               {['Write','Artwork'].map(name=><button key={name} className={'btn btn-sm '+(panel===name?'btn-primary':'btn-secondary')} disabled={busy} aria-expanded={panel===name} onClick={()=>toggle(name)}>{panel===name?'Back to preview':name==='Write'?'Edit recap':'Art options'}</button>)}
-            </div>}
+            </div>
             {panel&&<fieldset disabled={busy} style={{...stack,border:0,padding:0}}>
               {panel==='Write'?<>
         <label>{data.writer?'What happened today?':'Notable plays · copied into the summary when you rewrite all'}
@@ -475,42 +598,12 @@ function RecapDesk(){
                 </div></details>
               </>}
             </fieldset>}
+            </details>}
             {busy&&<p role="status">{drawing?'Creating your illustration. Keep this page open for a minute while the cover updates.':'Working…'}</p>}
             {dirty&&<div style={{...row,...line}}>
               {!sample&&<button className="btn btn-secondary btn-sm" disabled={busy||!copy.headline.trim()} onClick={()=>generate('mockup',{copy})}>Preview cover</button>}
               {draft&&<button className="btn btn-primary" disabled={busy||!copy.headline.trim()} onClick={()=>run('save')}>Save private draft</button>}
               <button className="btn btn-secondary btn-sm" disabled={busy} onClick={discard}>Discard edits</button>
-            </div>}
-            {draft&&!dirty&&!panel&&<div style={{...stack,...line}}>
-              {!!data.optional?.length&&<div style={stack}>
-                <button className="btn btn-secondary btn-sm" disabled={busy} aria-expanded={picking} onClick={()=>{
-                  setConfirm('');setExtraIds(data.optional?.filter(p=>p.selected).map(p=>p.uid)||[]);setPicking(!picking);
-                }}>{picking?'Cancel recipient changes':'Add or edit subscribers who didn’t play'}</button>
-                {picking&&<>
-                  <small>For this day only. Choose subscribers who want off-day recaps. They get the cover and recap link without a personal record.</small>
-                  <div style={{display:'grid',gridTemplateColumns:'repeat(auto-fit,minmax(125px,1fr))',gap:6}}>
-                    {data.optional.map(p=><label key={p.uid} style={{...row,minHeight:36}}>
-                      <input type="checkbox" style={{width:18,height:18}} disabled={busy} checked={extraIds.includes(p.uid)}
-                        onChange={e=>setExtraIds(e.target.checked?[...extraIds,p.uid]:extraIds.filter(id=>id!==p.uid))}/>{p.username}
-                    </label>)}
-                  </div>
-                  <button className="btn btn-primary" disabled={busy} onClick={()=>run('recipients',date,extraIds)}>Apply selection · {extraIds.length} extra · no texts sent</button>
-                </>}
-              </div>}
-              {!picking&&<>
-              <small>Review code <strong>{data.reviewCode}</strong></small>
-              <small>{data.mediaStatus} · {data.players.join(', ')||'No eligible recipients'}</small>
-          <div style={{display:'flex',gap:8,flexWrap:'wrap'}}>
-            <button className="btn btn-secondary" disabled={busy} onClick={()=>run('skip')}>Skip day</button>
-            <button className="btn btn-secondary" disabled={busy} onClick={()=>setConfirm('test')}>Test to me</button>
-            <button className="btn btn-primary" disabled={busy||!data.players.length} onClick={()=>setConfirm('send')}>Approve &amp; send to {data.players.length}</button>
-          </div>
-          {confirm&&<div role="alert">
-            <p>{confirm==='test'?'Send a private test to Cliff only?':'Publish this recap to signed-in players and text '+data.players.join(', ')+' for '+date+'? This locks the edition.'}</p>
-            <button className="btn btn-secondary" onClick={()=>setConfirm('')}>Cancel</button>
-            <button className="btn btn-primary" disabled={busy} onClick={()=>run(confirm)}>{confirm==='test'?'Confirm private test':'Confirm approval and send'}</button>
-          </div>}
-              </>}
             </div>}
           </>}
         </div>
