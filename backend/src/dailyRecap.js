@@ -9,7 +9,7 @@ async function picture(view,base){
   const status=await pictureStatus();
   return status==='SMS link only'?null:cover.media(view,base);
 }
-const { parts, venueTz, addDays } = require('./tz');
+const { parts, venueTz } = require('./tz');
 
 async function finishedGames(where, params) {
   const { rows } = await db.query(`
@@ -33,7 +33,7 @@ async function finishedGames(where, params) {
 function highlights(stats,games,date){
   if (!stats.length) return {headline:'No finished games yet.',roast:'',awards:[]};
   const ranked=[...stats].sort((a,b)=>b.w*(a.w+a.l)-a.w*(b.w+b.l)||b.diff-a.diff||b.w-a.w);
-  const best=ranked[0], last=ranked[ranked.length-1];
+  const best=ranked[0];
   const margin=[...stats].sort((a,b)=>b.diff-a.diff)[0];
   const clutch=[...stats].sort((a,b)=>b.closeW-a.closeW||a.closeL-b.closeL)[0];
   const pairs=new Map();
@@ -47,37 +47,12 @@ function highlights(stats,games,date){
   const awards=[`Point leader: ${margin.player} (${margin.diff>0?'+':''}${margin.diff})`];
   if(clutch.closeW) awards.push(`Close games (within 3): ${clutch.player} ${clutch.closeW}-${clutch.closeL}`);
   if(duo) awards.push(`Most doubles wins: ${duo.name} (${duo.w}-${duo.l})`);
-  const jokes=[`${last.player} went ${last.w}-${last.l}. The paddle has requested separate representation.`,`${last.player} allowed ${last.pa} points. The visitors have voted to renew the hospitality program.`,`${last.player} finished ${last.w}-${last.l}. The highlight reel is available as a still photograph.`,`${last.player} put up ${last.pf} points. Unfortunately, the other side was keeping score too.`,`${last.player} went ${last.w}-${last.l}. Somewhere in the parking lot a perfectly good excuse is warming up.`];
-  return {headline:`${best.player} leads at ${best.w}-${best.l} (${best.winPct}%). Games: ${games.length}. Players: ${stats.length}. Shutouts: ${games.filter(g=>!g.s1||!g.s2).length}.`,awards,roast:best.winPct===last.winPct?'Everybody tied on win percentage. An extraordinary amount of laundry for a draw.':jokes[(Number(date.slice(-2))+games.length)%jokes.length]};
+  return {headline:`${best.player} leads at ${best.w}-${best.l} (${best.winPct}%). Games: ${games.length}. Players: ${stats.length}. Shutouts: ${games.filter(g=>!g.s1||!g.s2).length}.`,awards,roast:''};
 }
-
-
-
-const {stories,aiRoast}=require('./commentary');
-async function report(date, detailed=false, regenerate=false, endedOnly=false){
-  const {ids,games}=await finishedGames("(g.GameTime AT TIME ZONE 'UTC' AT TIME ZONE $1)::date = $2"+(endedOnly?" AND g.Status='completed'":""),[venueTz(),date]);
+async function report(date){
+  const {ids,games}=await finishedGames("(g.GameTime AT TIME ZONE 'UTC' AT TIME ZONE $1)::date = $2",[venueTz(),date]);
   const stats=playerStats(games);
-  const view={date,gameCount:games.length,stats,...highlights(stats,games,date)};
-  if(detailed && stats.length){
-    const {games:prior}=await finishedGames("(g.GameTime AT TIME ZONE 'UTC' AT TIME ZONE $1)::date BETWEEN $2 AND $3",[venueTz(),addDays(date,-30),addDays(date,-1)]);
-    const snapshot=JSON.stringify([games,prior]);
-    const {rows:[saved]}=await db.query('SELECT * FROM DailyEdition WHERE PlayDate=$1 AND Snapshot=$2',[date,snapshot]);
-    const edition=(saved?.edition||0)+(regenerate?1:0);
-    const story=stories(stats,games,prior,edition);
-    view.notes=story.notes;
-    view.awards.push(...story.extra);
-    view.roast=saved?.roast||story.roast;
-    view.ai=!!saved?.ai; view.edited=!!saved;
-    if(regenerate){
-      const generated=await aiRoast(stats,edition).catch(()=>null);
-      view.roast=generated||story.roast;
-      view.ai=!!generated;
-      await db.query(`INSERT INTO DailyEdition(PlayDate,Snapshot,Edition,Roast,AI) VALUES($1,$2,$3,$4,$5)
-        ON CONFLICT(PlayDate) DO UPDATE SET Snapshot=excluded.Snapshot,Edition=excluded.Edition,Roast=excluded.Roast,AI=excluded.AI`,
-        [date,snapshot,edition,view.roast,view.ai]);
-    }
-  }
-  return {ids,view,games};
+  return {ids,games,view:{date,gameCount:games.length,stats,...highlights(stats,games,date)}};
 }
 
 async function init(){
@@ -87,10 +62,8 @@ async function init(){
       ADD COLUMN IF NOT EXISTS RecapConfirmedAt TIMESTAMPTZ;
     CREATE TABLE IF NOT EXISTS RecapCovers(edition TEXT PRIMARY KEY,token TEXT UNIQUE NOT NULL,picture BYTEA NOT NULL,
       expires TIMESTAMPTZ NOT NULL DEFAULT NOW()+INTERVAL '7 days');
-    CREATE TABLE IF NOT EXISTS SessionRecapQueue(
-      gid INTEGER PRIMARY KEY REFERENCES Games(GID) ON DELETE CASCADE,
-      playdate DATE NOT NULL, queuedat TIMESTAMPTZ NOT NULL DEFAULT NOW());
-    CREATE TABLE IF NOT EXISTS DailyEdition(PlayDate DATE PRIMARY KEY,Snapshot TEXT,Edition INT,Roast TEXT,AI BOOLEAN);
+    CREATE TABLE IF NOT EXISTS RecapReview(day DATE PRIMARY KEY,scores TEXT NOT NULL,copy JSONB NOT NULL,
+      state TEXT NOT NULL DEFAULT 'draft',version INTEGER NOT NULL DEFAULT 1,picture BYTEA);
     CREATE TABLE IF NOT EXISTS DailyRecapDelivery (
       PlayDate DATE NOT NULL, PlayerId TEXT NOT NULL, State TEXT NOT NULL,
       ClaimedAt TIMESTAMPTZ DEFAULT NOW(), PRIMARY KEY(PlayDate,PlayerId));
@@ -106,8 +79,78 @@ async function init(){
     CREATE TRIGGER reset_daily_optin BEFORE UPDATE OF SmsOptIn, PhoneNumber ON Users FOR EACH ROW EXECUTE FUNCTION clear_daily_consent();`);
 }
 
-const enabled = ()=>process.env.DAILY_RECAP_ENABLED==='1';
-
+const {createHash}=require('node:crypto');
+const digest=value=>createHash('sha256').update(JSON.stringify(value)).digest('hex');
+function draft(view){
+  const top=view.stats[0];
+  return {headline:'A day at the BARn',sub:top.player+' finished '+top.w+'–'+top.l+' across '+(top.w+top.l)+' games.',
+    quip:'The rematch committee is already in session.',which:Number(view.date.slice(-2))%4,
+    roast:'After '+view.gameCount+' games, the only unanimous call was “one more.”'};
+}
+async function prepare(date,create){
+  const {ids,games,view}=await report(date);
+  const scores=digest(games);
+  if(create&&games.length){
+    const copy=draft(view);
+    await db.query(`INSERT INTO RecapReview(day,scores,copy) VALUES($1,$2,$3)
+      ON CONFLICT(day) DO UPDATE SET scores=excluded.scores,copy=excluded.copy,version=RecapReview.version+1
+      WHERE RecapReview.scores<>excluded.scores AND RecapReview.state='draft'`,[date,scores,JSON.stringify(copy)]);
+  }
+  const {rows:[review]}=await db.query('SELECT * FROM RecapReview WHERE day=$1',[date]);
+  view.roast='';
+  if(review?.scores===scores && review.state==='approved')view.roast=review.copy.roast;
+  return {view,ids,review,scores};
+}
+async function desk(req,res,date,action){
+  if(req.user.username?.toLowerCase()!=='cliff')return res.status(403).json({error:'Only Cliff can review recaps.'});
+  const {view,ids,review:r,scores}=await prepare(date,true);
+  res.set('Cache-Control','no-store');
+  const stale=()=>res.status(409).json({error:'The draft, scores or recipients changed. Load the preview again.'});
+  if(!r||!view.stats.length){
+    if(action!=='preview')return stale();
+    return res.json({...view,players:[],state:'No completed games'});
+  }
+  if(r.scores!==scores && r.state==='approved')return res.json({...view,players:[],state:'Already approved · scores changed'});
+  const {rows}=await db.query(`SELECT uid,username,xmin::text AS version FROM Users WHERE uid=ANY($1::int[]) AND SmsOptIn AND DailyRecapPhone=PhoneNumber::text
+    AND NOT EXISTS(SELECT 1 FROM DailyRecapDelivery WHERE PlayDate=$2 AND PlayerId=uid::text) ORDER BY username`,[view.stats.map(p=>ids.get(p.player)),date]);
+  const version=()=>digest([date,scores,r.version,rows]);
+  if(action!=='preview' && (req.body.version!==version()||r.state==='approved'||(r.state==='skipped'?! (action==='restore'):action==='restore')))return stale();
+  const players=rows.map(p=>p.username);
+  let message='';
+  if(action==='save'){
+    const c=req.body.copy;
+    if(!c||![0,1,2,3].includes(c.which)||Object.entries({headline:65,sub:110,quip:110,roast:600}).some(([k,n])=>typeof c[k]!=='string'||c[k].length>n)||!c.headline.trim())
+      return res.status(400).json({error:'Check the headline and caption lengths.'});
+    r.copy={headline:c.headline,sub:c.sub,quip:c.quip,roast:c.roast,which:c.which};
+    if(c.art && typeof c.art==='string' && c.art.length<90000 && /^data:image\/jpeg;base64,/.test(c.art))r.copy.art=c.art;
+  }
+  if(action==='restore'&&r.scores!==scores)r.copy=draft(view);
+  view.roast=r.copy.roast;
+  const jpg=r.picture?Buffer.from(r.picture):await cover.render({...view,review:r.copy});
+  const mediaStatus=await pictureStatus();
+  if(action==='send'||action==='test'){
+    if(req.body.confirm!==true||req.body.imageHash!==digest(jpg.toString('base64'))||!baseURL()?.startsWith('https://'))return stale();
+    if(action==='test'){
+      const {rows:[cliff]}=await db.query("SELECT uid,username,phonenumber,smsoptin FROM Users WHERE lower(username)='cliff' AND uid=$1 AND smsoptin AND phonenumber IS NOT NULL",[req.user.uid]);
+      if(!cliff)return res.status(403).json({error:'Enable texts to your own phone first.'});
+      message='Test to Cliff: '+await sendSmsToUser(cliff,'BARn Boys private test '+date+' '+new URL('/admin#recap',baseURL())+' Reply STOP to opt out.',{kind:'recap_test',mediaUrl:await picture({...view,jpg},baseURL())});
+    }else if(!players.length||JSON.stringify(players)!==JSON.stringify(req.body.players))return stale();
+  }
+  if(['save','skip','restore','send'].includes(action)){
+    const state=action==='send'?'approved':action==='skip'?'skipped':'draft';
+    const saved=await db.query(`UPDATE RecapReview SET state=$3,copy=$4,version=version+1,picture=$5,scores=$6
+      WHERE day=$1 AND version=$2 RETURNING version`,[date,r.version,state,JSON.stringify(r.copy),action==='send'?jpg:null,scores]);
+    if(!saved.rows.length)return stale();
+    r.version=saved.rows[0].version;
+    r.state=state;
+    if(action==='send'){
+      const count=await deliver(date,baseURL(),{ids,view:{...view,jpg}},new Set(players));
+      message='Sent '+count+' of '+players.length+'. Check the text log for delivery details.';
+    }
+  }
+  res.json({...view,mediaStatus,message,players:r.state==='approved'?[]:players,state:r.state,copy:r.copy,
+    image:'data:image/jpeg;base64,'+jpg.toString('base64'),imageHash:digest(jpg.toString('base64')),version:version()});
+}
 const baseURL=()=>process.env.PUBLIC_BASE_URL||process.env.RENDER_EXTERNAL_URL;
 // An admin records permission already obtained from the players. Never send from here.
 async function subscriptions(req,res){
@@ -142,9 +185,9 @@ function mount(app){
     try{
       const date=req.query.date;
       if(typeof date!=='string'||!/^\d{4}-\d\d-\d\d$/.test(date)||!Number.isFinite(Date.parse(date)))return res.sendStatus(400);
-      const {view}=await report(date);
-      if(!view.stats.length)return res.sendStatus(404);
-      const jpg=(await cover.stored(view))?.picture||await cover.render(view);
+      const {review,scores}=await prepare(date,false);
+      if(review?.state!=='approved'||review.scores!==scores)return res.sendStatus(404);
+      const jpg=Buffer.from(review.picture);
       res.set('Cache-Control','no-store').json({image:'data:image/jpeg;base64,'+jpg.toString('base64')});
     }catch(e){res.sendStatus(503);}
   });
@@ -153,36 +196,18 @@ function mount(app){
       const {action,date=parts().ymd}=req.body;
       if(action==='subscriptions'||action==='subscribe')return await subscriptions(req,res);
       if(typeof date!=='string'||!/^\d{4}-\d\d-\d\d$/.test(date)||!Number.isFinite(Date.parse(date))||new Date(date).toISOString().slice(0,10)!==date)return res.status(400).json({error:'Invalid date'});
-      if(!['preview','regenerate','test','send'].includes(action))return res.status(400).json({error:'Unknown action'});
-      if(action==='send'&&(!enabled()||date!==parts().ymd||req.body.confirm!==true))return res.status(403).json({error:'Group delivery paused or date is not today'});
-      const {ids,view}=await report(date,true,action==='regenerate');
-      const {rows}=await db.query(`SELECT username FROM Users WHERE uid=ANY($1::int[]) AND SmsOptIn AND DailyRecapPhone=PhoneNumber::text
-        AND NOT EXISTS(SELECT 1 FROM DailyRecapDelivery WHERE PlayDate=$2 AND PlayerId=uid::text) ORDER BY username`,[view.stats.map(p=>ids.get(p.player)),date]);
-      let message='';
-      if(action==='test'||action==='send'){
-        if(!view.stats.length||!baseURL()?.startsWith('https://'))return res.status(400).json({error:'Check games and site URL'});
-        if(action==='test'){
-          if(req.body.confirm!==true)return res.status(400).json({error:'Confirm test first'});
-          const {rows:[cliff]}=await db.query("SELECT uid,username,phonenumber,smsoptin FROM Users WHERE lower(username)='cliff' AND uid=$1 AND smsoptin AND phonenumber IS NOT NULL",[req.user.uid]);
-          if(!cliff)return res.status(403).json({error:'Only Cliff can send a test to his own enabled phone.'});
-          const status=await sendSmsToUser(cliff,'BARn Boys TEST only. '+date+' recap: '+new URL('/history?recap='+date,baseURL())+' Reply STOP to opt out.',{kind:'recap_test',mediaUrl:await picture(view,baseURL())});
-          message='Test to Cliff: '+status;
-        }else{
-          if(JSON.stringify(req.body.players)!==JSON.stringify(rows.map(p=>p.username)))return res.status(409).json({error:'Recipients changed. Preview again.'});
-          message='Sent: '+await deliver(date,baseURL(),{ids,view},new Set(rows.map(p=>p.username)));
-        }
-      }
-      res.set('Cache-Control','no-store').json({...view,mediaStatus:await pictureStatus(),message,players:action==='send'?[]:rows.map(p=>p.username),canSend:enabled()&&date===parts().ymd,canTest:req.user.username.toLowerCase()==='cliff',aiReady:!!process.env.OPENAI_API_KEY});
+      if(!['preview','save','skip','restore','test','send'].includes(action))return res.status(400).json({error:'Unknown action'});
+      return await desk(req,res,date,action);
     }catch(e){res.status(500).json({error:'Could not process recap. Check the text log before retrying.'});}
   });
   app.get('/api/recap',requireUser,async(req,res)=>{
     try{
       const date=req.query.date||parts().ymd;
       if(typeof date!=='string'||!/^\d{4}-\d\d-\d\d$/.test(date)||!Number.isFinite(Date.parse(date))||new Date(date).toISOString().slice(0,10)!==date) return res.status(400).json({error:'Invalid date'});
-      const {view}=await report(date,true);
+      const {view,review,scores}=await prepare(date,false);
       const {rows:[user]}=await db.query(`SELECT SmsOptIn AND PhoneNumber IS NOT NULL AS eligible,
         COALESCE(SmsOptIn AND DailyRecapPhone=PhoneNumber::text,false) AS subscribed FROM Users WHERE UID=$1`,[req.user.uid]);
-      res.set('Cache-Control','no-store').json({...view,...user,enabled:enabled()});
+      res.set('Cache-Control','no-store').json({...view,...user,enabled:false,published:review?.state==='approved'&&review.scores===scores});
     }catch(e){res.status(500).json({error:'Could not load recap'});}
   });
   app.put('/api/recap',requireUser,async(req,res)=>{
@@ -196,48 +221,17 @@ function mount(app){
   });
 }
 
-// Record the close and enqueue atomically. Old sessions are never backfilled at startup.
+// End Session can prepare a private draft, never send or queue texts.
 async function closeSession(gid){
-  const result=await db.query(`WITH ended AS (
-    UPDATE Games SET Status='completed',EndedAt=NOW()
+  const {rows:[ended]}=await db.query(`UPDATE Games SET Status='completed',EndedAt=NOW()
     WHERE GID=$1 AND Status='in_progress'
       AND NOT EXISTS(SELECT 1 FROM SubGames WHERE GID=$1 AND Status='in_progress')
-    RETURNING GID,(GameTime AT TIME ZONE 'UTC' AT TIME ZONE $2)::date AS playdate
-  ), queued AS (
-    INSERT INTO SessionRecapQueue(gid,playdate)
-    SELECT gid,playdate FROM ended WHERE $3::boolean AND EXISTS (
-      SELECT 1 FROM SubGames WHERE GID=$1 AND Status='completed')
-    ON CONFLICT DO NOTHING RETURNING gid
-  ) SELECT ended.gid,queued.gid IS NOT NULL AS queued FROM ended LEFT JOIN queued USING(gid)`,
-  [gid,venueTz(),enabled()]);
-  return result.rows[0];
+    RETURNING GID,false AS queued,to_char(GameTime AT TIME ZONE 'UTC' AT TIME ZONE $2,'YYYY-MM-DD') AS day`,[gid,venueTz()]);
+  if(ended)await prepare(ended.day,true).catch(e=>console.error('Draft preparation:',e.message));
+  return ended;
 }
-
-// Called immediately after End Session. The server timer only recovers interrupted work.
-let running=false;
-async function tick(){
-  if(!enabled()||running)return;
-  const base=baseURL();
-  if(!base?.startsWith('https://'))return;
-  running=true;
-  try{
-    const {rows}=await db.query(`SELECT gid,playdate FROM SessionRecapQueue
-      WHERE queuedat > NOW()-INTERVAL '1 day' ORDER BY queuedat`);
-    for(const job of rows){
-      const date=job.playdate;
-      const data=await report(date,false,false,true);
-      const participants=new Set(data.games.filter(g=>g.gid===job.gid).flatMap(g=>[...g.team1,...g.team2]));
-      if(participants.size){
-        if(process.env.OPENAI_API_KEY){
-          const current=await report(date,true);
-          if(!current.view.edited)await report(date,true,true);
-        }
-        await deliver(date,base,data,participants);
-      }
-      await db.query('DELETE FROM SessionRecapQueue WHERE gid=$1',[job.gid]);
-    }
-  }finally{running=false;}
-}
+// No background delivery, including previously queued sessions.
+async function tick(){}
 async function deliver(date,base,{ids,view},allowed){
   let sent=0, mediaUrl;
   if(pictureStatus && process.env.SMS_DRY_RUN!=='1'){

@@ -39,8 +39,9 @@ async function art(scene){
   return sharp(Buffer.from(raw,'base64')).resize(1056,704).png().toBuffer();
 }
 async function render(view,generate=false){
-  const {headline,sub,quip,which,scene}=editorial(view);
+  const {headline,sub,quip,which,scene}=view.review||editorial(view);
   let image;
+  if(view.review?.art)image=await sharp(Buffer.from(view.review.art.split(',')[1],'base64'),{limitInputPixels:4000000}).resize(1056,704).png().toBuffer();
   if(generate&&process.env.OPENAI_API_KEY)try{image=await art(scene);}catch{console.warn('Using house illustration');}
   if(!image)image=await sharp(path.join(__dirname,'plates.png')).extract({left:4+768*(which%2),top:4+512*Math.floor(which/2),width:760,height:504}).resize(1056,704).png().toBuffer();
   const day=new Date(view.date+'T12:00:00Z').toLocaleDateString('en-US',{weekday:'long',month:'long',day:'numeric',year:'numeric',timeZone:'UTC'});
@@ -63,7 +64,7 @@ async function render(view,generate=false){
   }
   return sharp(composite).resize(800).jpeg({quality:65}).toBuffer();
 }
-const key=v=>createHash('sha256').update(JSON.stringify([v.date,v.gameCount,v.stats])).digest('hex');
+const key=v=>v.jpg?createHash("sha256").update(v.jpg).digest("hex"):createHash('sha256').update(JSON.stringify([v.date,v.gameCount,v.stats])).digest('hex');
 async function stored(v){
   return (await db.query("SELECT token,picture FROM RecapCovers WHERE edition=$1 AND expires>NOW()",[key(v)])).rows[0];
 }
@@ -71,7 +72,7 @@ async function media(v,base){
   try{
     let row=await stored(v);
     if(!row){
-      const picture=await render(v,true);
+      const picture=v.jpg||await render(v,true);
       await db.query('DELETE FROM RecapCovers WHERE expires<=NOW()');
       await db.query('INSERT INTO RecapCovers(edition,token,picture) VALUES($1,$2,$3) ON CONFLICT DO NOTHING',[key(v),randomBytes(24).toString('hex'),picture]);
       row=await stored(v);

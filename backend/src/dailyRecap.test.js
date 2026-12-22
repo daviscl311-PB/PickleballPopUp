@@ -44,7 +44,7 @@ test('empty reports', () => {
 
 });
 
-test('completed players only, separate consent, one text per player across sessions and concurrent ticks', async () => {
+test('legacy queue and concurrent timers never send, even with the old flag enabled', async () => {
   process.env.DAILY_RECAP_ENABLED = '1';
   await tick(atTwo);
   assert.equal(sent.length, 0);
@@ -61,8 +61,5 @@ test('completed players only, separate consent, one text per player across sessi
   await Promise.all([tick(atTwo), tick(atTwo)]);
   jobs=[{gid:2,playdate:'2026-12-21'}];
   await tick();
-  assert.deepEqual(sent.map(x => x.uid).sort(), [1,3]);
-  assert.ok(sent.find(x => x.uid === 1).body.includes('2-0 (+8)'));
-  assert.ok(sent.find(x => x.uid === 3).body.includes('0-2 (-8)'));
-  assert.ok(sent.every(x => x.body.includes('/history?recap=2026-12-21')));
+  assert.deepEqual(sent, []);
 });
