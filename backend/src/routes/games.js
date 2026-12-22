@@ -307,50 +307,65 @@ router.get("/:id/subgames", async (req, res) => {
 });
 
 /* RECORD SUB-GAME */
-router.post("/:id/subgame", requireAdmin, async (req, res) => {
+// Validate all four seats before touching the game. A failed replacement rolls back the whole edit.
+function rejectLineup(message, status = 400) {
+  throw Object.assign(new Error(message), { lineupStatus: status });
+}
+async function saveLineup(req, res, mode) {
+  const { team1, team2, team1score, team2score } = req.body;
   try {
-    const { team1, team2, team1score, team2score } = req.body;
-    const gameId = req.params.id;
-
-    if (!Array.isArray(team1) || !Array.isArray(team2)) return res.status(400).json({ error: "Missing data" });
-    const bad = scoreError(team1score, team2score);
-    if (bad) return res.status(400).json({ error: bad });
-
-    // Create sub-game
-    const { rows: sgRows } = await db.query(
-      "INSERT INTO SubGames (GID, Team1Score, Team2Score) VALUES ($1, $2, $3) RETURNING SGID",
-      [gameId, team1score, team2score]
-    );
-    const sgid = sgRows[0].sgid;
-    const team1wins = parseInt(team1score) > parseInt(team2score);
-
-    // Record team 1 players
-    for (const [seat, name] of team1.entries()) {
-      const { rows } = await db.query("SELECT * FROM Users WHERE LOWER(Username) = LOWER($1)", [String(name)]);
-      if (rows.length > 0) {
-        await db.query(
-          "INSERT INTO SubGamePlayers (SGID, UID, Team, IsWinner, Seat) VALUES ($1, $2, $3, $4, $5)",
-          [sgid, rows[0].uid, 1, team1wins, seat]
-        );
+    if (![team1,team2].every(Array.isArray) || ![1,2].includes(team1.length) || team1.length !== team2.length)
+      rejectLineup("Choose two per side for doubles or one per side for singles.");
+    const names = [...team1,...team2];
+    if (names.some(n => typeof n !== 'string' || !n.trim()) || new Set(names.map(n=>n.trim().toLowerCase())).size !== names.length)
+      rejectLineup("Select a different player for each seat.");
+    const duration = Number(req.body.durationMinutes ?? 15);
+    if (mode === 'start' && (!Number.isInteger(duration) || duration < 1 || duration > 180)) rejectLineup("Duration must be 1-180 minutes");
+    if (mode !== 'start' && scoreError(team1score,team2score)) rejectLineup(scoreError(team1score,team2score));
+    const sgid = await db.transaction(async client => {
+      const ids = [];
+      for (const name of names) {
+        const {rows} = await client.query("SELECT UID FROM Users WHERE lower(Username)=lower($1)",[name.trim()]);
+        if (rows.length !== 1 || ids.includes(rows[0].uid)) rejectLineup("Unknown or duplicate player: "+name);
+        ids.push(rows[0].uid);
       }
-    }
-
-    // Record team 2 players
-    for (const [seat, name] of team2.entries()) {
-      const { rows } = await db.query("SELECT * FROM Users WHERE LOWER(Username) = LOWER($1)", [String(name)]);
-      if (rows.length > 0) {
-        await db.query(
-          "INSERT INTO SubGamePlayers (SGID, UID, Team, IsWinner, Seat) VALUES ($1, $2, $3, $4, $5)",
-          [sgid, rows[0].uid, 2, !team1wins, seat]
-        );
+      let id;
+      if (mode === 'edit' || mode === 'end') {
+        id=req.params.sgid;
+        const {rows:[game]}=await client.query("SELECT * FROM SubGames WHERE SGID=$1 AND Status=$2 FOR UPDATE",[id,mode==='end'?'in_progress':'completed']);
+        if (!game) rejectLineup("Game status changed. Refresh before editing.",409);
+        const old=req.body.original;
+        if (old) {
+          const {rows}=await client.query("SELECT Team,Username FROM SubGamePlayers JOIN Users USING(UID) WHERE SGID=$1",[id]);
+          const same=(side,previous)=>JSON.stringify(rows.filter(p=>p.team===side).map(p=>p.username).sort())===JSON.stringify([...previous].sort());
+          if (!same(1,old.team1)||!same(2,old.team2)||(mode==='edit'&&(old.s1!==game.team1score||old.s2!==game.team2score)))
+            rejectLineup("Another edit was saved. Refresh the scorebook first.",409);
+        }
+        await client.query("UPDATE SubGames SET Team1Score=$1,Team2Score=$2,EndedAt=CASE WHEN Status='in_progress' THEN NOW() ELSE EndedAt END,Status='completed' WHERE SGID=$3",[team1score,team2score,id]);
+        await client.query("DELETE FROM SubGamePlayers WHERE SGID=$1",[id]);
+      } else {
+        const {rows}= mode==='start'
+          ? await client.query("INSERT INTO SubGames (GID,Status,StartedAt,DurationMinutes) VALUES ($1,'in_progress',NOW(),$2) RETURNING SGID",[req.params.id,duration])
+          : await client.query("INSERT INTO SubGames (GID,Status,Team1Score,Team2Score,EndedAt) VALUES ($1,'completed',$2,$3,NOW()) RETURNING SGID",[req.params.id,team1score,team2score]);
+        id=rows[0].sgid;
       }
-    }
-
-    res.json({ success: true, sgid });
-  } catch (e) {
-    console.error(e);
-    res.status(500).json({ error: "Server error" });
+      for(const [i,uid] of ids.entries()){
+        const first=i<team1.length;
+        await client.query("INSERT INTO SubGamePlayers(SGID,UID,Team,Seat,IsWinner) VALUES ($1,$2,$3,$4,$5)",
+          [id,uid,first?1:2,i%team1.length,mode==='start'?null:first===(Number(team1score)>Number(team2score))]);
+      }
+      return id;
+    });
+    res.json({success:true,sgid:Number(sgid)});
+  } catch(e) {
+    if(e.lineupStatus) return res.status(e.lineupStatus).json({error:e.message});
+    console.error('Game save failed',e.message);
+    res.status(500).json({error:'Game could not be saved. Reload and try again.'});
   }
+}
+
+router.post("/:id/subgame", requireAdmin, async (req, res) => {
+  return saveLineup(req,res,'create');
 });
 
 /* JOIN EVENT */
@@ -462,49 +477,12 @@ router.post("/:id/start", hostOrAdmin, async (req, res) => {
 
 /* START SUB-GAME (teams only, no score yet) */
 router.post("/:id/startgame", hostOrAdmin, async (req, res) => {
-  try {
-    const { team1, team2 } = req.body;
-    const gameId = req.params.id;
-    const duration = parseInt(req.body.durationMinutes ?? 15, 10);
-
-    if (!Array.isArray(team1) || !Array.isArray(team2)) return res.status(400).json({ error: "Missing teams" });
-    if (!(duration >= 1 && duration <= 180)) return res.status(400).json({ error: "Duration must be 1-180 minutes" });
-
-    // Every picked name must be a real player: a name that matched nobody used to be skipped without a word.
-    const unknown = [];
-    for (const name of [...team1, ...team2]) {
-      if (!(await db.query("SELECT 1 FROM Users WHERE LOWER(Username) = LOWER($1)", [String(name)])).rows.length) unknown.push(name);
-    }
-    if (unknown.length) return res.status(400).json({ error: `Unknown player: ${unknown.join(", ")}` });
-
-    const { rows: sgRows } = await db.query(
-      "INSERT INTO SubGames (GID, Status, StartedAt, DurationMinutes) VALUES ($1, 'in_progress', NOW(), $2) RETURNING SGID",
-      [gameId, duration]
-    );
-    const sgid = sgRows[0].sgid;
-
-    for (const [seat, name] of team1.entries()) {
-      const { rows } = await db.query("SELECT * FROM Users WHERE LOWER(Username) = LOWER($1)", [String(name)]);
-      if (rows.length > 0) {
-        await db.query("INSERT INTO SubGamePlayers (SGID, UID, Team, Seat) VALUES ($1, $2, 1, $3)", [sgid, rows[0].uid, seat]);
-      }
-    }
-    for (const [seat, name] of team2.entries()) {
-      const { rows } = await db.query("SELECT * FROM Users WHERE LOWER(Username) = LOWER($1)", [String(name)]);
-      if (rows.length > 0) {
-        await db.query("INSERT INTO SubGamePlayers (SGID, UID, Team, Seat) VALUES ($1, $2, 2, $3)", [sgid, rows[0].uid, seat]);
-      }
-    }
-
-    res.json({ success: true, sgid });
-  } catch (e) {
-    console.error(e);
-    res.status(500).json({ error: "Server error" });
-  }
+  return saveLineup(req,res,'start');
 });
 
 /* END SUB-GAME (enter score, mark winners) */
 router.post("/subgame/:sgid/end", requireAdmin, async (req, res) => {
+  if (req.body.team1 || req.body.team2) return saveLineup(req,res,'end');
   try {
     const { team1score, team2score } = req.body;
     const sgid = req.params.sgid;
@@ -532,6 +510,7 @@ router.post("/subgame/:sgid/end", requireAdmin, async (req, res) => {
 
 /* CORRECT A FINISHED GAME'S SCORE (admins). Score and winners change in one statement; stats are computed from scores. */
 router.put("/subgame/:sgid/score", requireAdmin, async (req, res) => {
+  if (req.body.team1 || req.body.team2) return saveLineup(req,res,'edit');
   try {
     const { team1score, team2score } = req.body;
     const bad = scoreError(team1score, team2score);
