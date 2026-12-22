@@ -62,6 +62,8 @@ async function init(){
       ADD COLUMN IF NOT EXISTS RecapConfirmedAt TIMESTAMPTZ;
     CREATE TABLE IF NOT EXISTS RecapCovers(edition TEXT PRIMARY KEY,token TEXT UNIQUE NOT NULL,picture BYTEA NOT NULL,
       expires TIMESTAMPTZ NOT NULL DEFAULT NOW()+INTERVAL '7 days');
+    CREATE TABLE IF NOT EXISTS RecapBuild(day DATE PRIMARY KEY,stage TEXT NOT NULL DEFAULT 'queued',
+      started TIMESTAMPTZ NOT NULL DEFAULT now(),attempts INTEGER NOT NULL DEFAULT 0,revision INTEGER NOT NULL DEFAULT 1);
     CREATE TABLE IF NOT EXISTS RecapReview(day DATE PRIMARY KEY,scores TEXT NOT NULL,copy JSONB NOT NULL,
       state TEXT NOT NULL DEFAULT 'draft',version INTEGER NOT NULL DEFAULT 1,picture BYTEA);
     CREATE TABLE IF NOT EXISTS DailyRecapDelivery (
@@ -119,15 +121,9 @@ async function prepare(date,create){
   const scores=digest(games);
   if(create&&games.length){
     const copy=draft(view);
-    const created=await db.query(`INSERT INTO RecapReview(day,scores,copy) VALUES($1,$2,$3)
+    await db.query(`INSERT INTO RecapReview(day,scores,copy) VALUES($1,$2,$3)
       ON CONFLICT(day) DO UPDATE SET scores=excluded.scores,copy=excluded.copy,version=RecapReview.version+1
       WHERE RecapReview.scores<>excluded.scores AND RecapReview.state='draft' RETURNING version`,[date,scores,JSON.stringify(copy)]);
-    if(created.rows.length&&writerReady()){
-      const version=created.rows[0].version;
-      writeDay(view).then(text=>db.query(`UPDATE RecapReview SET copy=$3, version=version+1
-        WHERE day=$1 AND version=$2 AND state='draft'`,[date,version,JSON.stringify({...copy,...text})]))
-        .catch(e=>console.warn('Private recap retained local draft:',e.name));
-    }
   }
   const {rows:[review]}=await db.query('SELECT * FROM RecapReview WHERE day=$1',[date]);
   view.roast='';
@@ -157,6 +153,9 @@ async function desk(req,res,date,action){
     AND NOT EXISTS(SELECT 1 FROM DailyRecapDelivery WHERE PlayDate=$2 AND PlayerId=uid::text) ORDER BY username`,[view.stats.map(p=>ids.get(p.player)),date]);
   const version=()=>digest([date,scores,r.version,rows]);
   if(action!=='preview' && (req.body.version!==version()||(r.state==='approved'&&!['mockup','write','illustrate'].includes(action))||(r.state==='skipped'?! (action==='restore'):action==='restore')))return stale();
+  const {rows:[job]}=await db.query('SELECT stage FROM RecapBuild WHERE day=$1',[date]);
+  const building=r.state==='draft'&&['queued','working'].includes(job?.stage);
+  if(building&&['test','send'].includes(action))return stale();
   const players=rows.map(p=>p.username);
   let message='';
   if(action==='write'||action==='illustrate'){
@@ -186,7 +185,7 @@ async function desk(req,res,date,action){
     const c=req.body.copy;
     if(!c||!Number.isInteger(c.which)||c.which<0||c.which>7||Object.entries({headline:65,sub:110,quip:110,roast:600}).some(([k,n])=>typeof c[k]!=='string'||c[k].length>n)||!c.headline.trim())
       return res.status(400).json({error:'Check the headline and caption lengths.'});
-    r.copy={headline:c.headline,sub:c.sub,quip:c.quip,roast:c.roast,which:c.which};
+    r.copy={manual:true,headline:c.headline,sub:c.sub,quip:c.quip,roast:c.roast,which:c.which};
     for(const [key,n] of Object.entries({summary:850,notes:500,scene:350,target:80})){
       if(typeof c[key]==='string')r.copy[key]=c[key].slice(0,n);
     }
@@ -221,8 +220,10 @@ async function desk(req,res,date,action){
       message='Sent '+count+' of '+players.length+'. Check the text log for delivery details.';
     }
   }
-  res.json({...view,writer:writerReady(),artist:!!process.env.OPENAI_API_KEY&&process.env.RECAP_AI_ART==='1',mediaStatus,message,players:r.state==='approved'?[]:players,state:r.state,copy:r.copy,
-    image:'data:image/jpeg;base64,'+jpg.toString('base64'),imageHash:digest(jpg.toString('base64')),version:version()});
+  const imageHash=digest(jpg.toString('base64'));
+  const reviewCode=digest([version(),imageHash,r.copy.summary||'',r.copy.roast,players]).slice(0,10).toUpperCase();
+  res.json({...view,reviewCode,building,buildStage:job?.stage,writer:writerReady(),artist:!!process.env.OPENAI_API_KEY&&process.env.RECAP_AI_ART==='1',mediaStatus,message,players:r.state==='approved'?[]:players,state:r.state,copy:r.copy,
+    image:'data:image/jpeg;base64,'+jpg.toString('base64'),imageHash,version:version()});
 }
 const baseURL=()=>process.env.PUBLIC_BASE_URL||process.env.RENDER_EXTERNAL_URL;
 // An admin records permission already obtained from the players. Never send from here.
@@ -294,17 +295,69 @@ function mount(app){
   });
 }
 
-// End Session can prepare a private draft, never send or queue texts.
+// Only a successful end transition requests AI work. The job contains no SMS action.
 async function closeSession(gid){
-  const {rows:[ended]}=await db.query(`UPDATE Games SET Status='completed',EndedAt=NOW()
+  const {rows:[ended]}=await db.query(`WITH ended AS (
+    UPDATE Games SET Status='completed',EndedAt=NOW()
     WHERE GID=$1 AND Status='in_progress'
       AND NOT EXISTS(SELECT 1 FROM SubGames WHERE GID=$1 AND Status='in_progress')
-    RETURNING GID,false AS queued,to_char(GameTime AT TIME ZONE 'UTC' AT TIME ZONE $2,'YYYY-MM-DD') AS day`,[gid,venueTz()]);
-  if(ended)await prepare(ended.day,true).catch(e=>console.error('Draft preparation:',e.message));
+    RETURNING GID,(GameTime AT TIME ZONE 'UTC' AT TIME ZONE $2)::date AS day
+  ), requested AS (
+    INSERT INTO RecapBuild(day) SELECT day FROM ended
+    WHERE $3::boolean AND EXISTS(SELECT 1 FROM SubGames WHERE GID=$1 AND Status='completed')
+    ON CONFLICT(day) DO UPDATE SET stage='queued',started=now(),attempts=0,revision=RecapBuild.revision+1
+  ) SELECT gid,false AS queued,to_char(day,'YYYY-MM-DD') AS day FROM ended`,[gid,venueTz(),writerReady()]);
+  if(ended){
+    if(writerReady())tick().catch(e=>console.error('Private build:',e.name));
+    else await prepare(ended.day,true).catch(e=>console.error('Draft preparation:',e.name));
+  }
   return ended;
 }
-// No background delivery, including previously queued sessions.
-async function tick(){}
+
+async function compactArt(scene){
+  const sharp=require('sharp');
+  const image=await cover.art(scene);
+  for(const quality of [85,73,60,48,35,22]){
+    const jpg=await sharp(image).resize(quality<48?780:1056).jpeg({quality,mozjpeg:true}).toBuffer();
+    if(jpg.length<66500)return 'data:image/jpeg;base64,'+jpg.toString('base64');
+  }
+  throw Error('Illustration too large');
+}
+
+async function tick(){
+  if(!writerReady())return;
+  const {rows:[job]}=await db.query(`UPDATE RecapBuild SET stage='working',started=now(),attempts=attempts+1
+    WHERE day=(SELECT day FROM RecapBuild WHERE stage='queued' OR
+      (stage='working' AND started<now()-interval '4 minutes') ORDER BY started LIMIT 1 FOR UPDATE SKIP LOCKED)
+    RETURNING to_char(day,'YYYY-MM-DD') AS day,revision,attempts`);
+  if(!job)return;
+  const {day,revision,attempts}=job;
+  const finish=stage=>db.query('UPDATE RecapBuild SET stage=$3 WHERE day=$1 AND revision=$2 AND attempts=$4',[day,revision,stage,attempts]);
+  if(attempts>2)return finish('failed');
+  try{
+    const {review,view,scores}=await prepare(day,true);
+    if(!view.stats.length||review?.state!=='draft'||review.scores!==scores)return finish('closed');
+    if(review.copy.manual)return finish('edited');
+    const text=await writeDay(view,'Write a playful roast about the leader using a verified stat. Avoid piling on anyone with a rough day. Make the scene match the joke.',view.stats[0].player,'normal');
+    const copy={...draft(view),...text};
+    let stage='ready';
+    try{
+      if(process.env.RECAP_AI_ART!=='1')throw Error('Art disabled');
+      copy.art=await compactArt(text.scene);
+    }catch{
+      if(attempts<2)return finish('queued');
+      stage='fallback';
+    }
+    const {rows}=await db.query(`UPDATE RecapReview SET copy=$3,version=version+1
+      WHERE day=$1 AND version=$2 AND state='draft' AND scores=$4 AND EXISTS
+      (SELECT 1 FROM RecapBuild WHERE day=$1 AND revision=$5 AND attempts=$6 AND stage='working') RETURNING version`,
+      [day,review.version,JSON.stringify(copy),scores,revision,attempts]);
+    await finish(rows.length?stage:'edited');
+  }catch(e){
+    console.warn('Private recap preparation failed:',e.name);
+    await finish(attempts<2?'queued':'failed');
+  }
+}
 async function deliver(date,base,{ids,view},allowed){
   let sent=0, mediaUrl;
   if(pictureStatus && process.env.SMS_DRY_RUN!=='1'){
