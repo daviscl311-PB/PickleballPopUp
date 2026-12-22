@@ -1,9 +1,9 @@
 // Daily recap. No messaging until both the operator and the player enable it.
 const db = require('./db');
-const { requireUser } = require('./auth');
+const { requireUser, requireAdmin } = require('./auth');
 const { playerStats } = require('./stats');
 const { sendSmsToUser } = require('./sms');
-const { parts, venueTz } = require('./tz');
+const { parts, venueTz, addDays } = require('./tz');
 
 async function finishedGames(where, params) {
   const { rows } = await db.query(`
@@ -47,14 +47,36 @@ function highlights(stats,games,date){
 
 function deliveryWindow(now){return now.h>=14 && now.h<20;}
 
-async function report(date){
+const {stories,aiRoast}=require('./commentary');
+async function report(date, detailed=false, regenerate=false){
   const {ids,games}=await finishedGames("(g.GameTime AT TIME ZONE 'UTC' AT TIME ZONE $1)::date = $2",[venueTz(),date]);
   const stats=playerStats(games);
-  return {ids,view:{date,stats,...highlights(stats,games,date)}};
+  const view={date,stats,...highlights(stats,games,date)};
+  if(detailed && stats.length){
+    const {games:prior}=await finishedGames("(g.GameTime AT TIME ZONE 'UTC' AT TIME ZONE $1)::date BETWEEN $2 AND $3",[venueTz(),addDays(date,-30),addDays(date,-1)]);
+    const snapshot=JSON.stringify([games,prior]);
+    const {rows:[saved]}=await db.query('SELECT * FROM DailyEdition WHERE PlayDate=$1 AND Snapshot=$2',[date,snapshot]);
+    const edition=(saved?.edition||0)+(regenerate?1:0);
+    const story=stories(stats,games,prior,edition);
+    view.notes=story.notes;
+    view.awards.push(...story.extra);
+    view.roast=saved?.roast||story.roast;
+    view.ai=!!saved?.ai; view.edited=!!saved;
+    if(regenerate){
+      const generated=await aiRoast(stats,edition).catch(()=>null);
+      view.roast=generated||story.roast;
+      view.ai=!!generated;
+      await db.query(`INSERT INTO DailyEdition(PlayDate,Snapshot,Edition,Roast,AI) VALUES($1,$2,$3,$4,$5)
+        ON CONFLICT(PlayDate) DO UPDATE SET Snapshot=excluded.Snapshot,Edition=excluded.Edition,Roast=excluded.Roast,AI=excluded.AI`,
+        [date,snapshot,edition,view.roast,view.ai]);
+    }
+  }
+  return {ids,view};
 }
 
 async function init(){
   await db.query(`ALTER TABLE Users ADD COLUMN IF NOT EXISTS DailyRecapPhone TEXT;
+    CREATE TABLE IF NOT EXISTS DailyEdition(PlayDate DATE PRIMARY KEY,Snapshot TEXT,Edition INT,Roast TEXT,AI BOOLEAN);
     CREATE TABLE IF NOT EXISTS DailyRecapDelivery (
       PlayDate DATE NOT NULL, PlayerId TEXT NOT NULL, State TEXT NOT NULL,
       ClaimedAt TIMESTAMPTZ DEFAULT NOW(), PRIMARY KEY(PlayDate,PlayerId));
@@ -69,12 +91,39 @@ async function init(){
 
 const enabled = ()=>process.env.DAILY_RECAP_ENABLED==='1';
 
+const baseURL=()=>process.env.PUBLIC_BASE_URL||process.env.RENDER_EXTERNAL_URL;
 function mount(app){
+  app.post('/api/recap/admin',requireAdmin,async(req,res)=>{
+    try{
+      const {action,date=parts().ymd}=req.body;
+      if(typeof date!=='string'||!/^\d{4}-\d\d-\d\d$/.test(date)||!Number.isFinite(Date.parse(date))||new Date(date).toISOString().slice(0,10)!==date)return res.status(400).json({error:'Invalid date'});
+      if(!['preview','regenerate','test','send'].includes(action))return res.status(400).json({error:'Unknown action'});
+      if(action==='send'&&(!enabled()||date!==parts().ymd||req.body.confirm!==true))return res.status(403).json({error:'Group delivery paused or date is not today'});
+      const {ids,view}=await report(date,true,action==='regenerate');
+      const {rows}=await db.query(`SELECT username FROM Users WHERE uid=ANY($1::int[]) AND SmsOptIn AND DailyRecapPhone=PhoneNumber::text
+        AND NOT EXISTS(SELECT 1 FROM DailyRecapDelivery WHERE PlayDate=$2 AND PlayerId=uid::text) ORDER BY username`,[view.stats.map(p=>ids.get(p.player)),date]);
+      let message='';
+      if(action==='test'||action==='send'){
+        if(!view.stats.length||!baseURL()?.startsWith('https://'))return res.status(400).json({error:'Check games and site URL'});
+        if(action==='test'){
+          if(req.body.confirm!==true)return res.status(400).json({error:'Confirm test first'});
+          const {rows:[cliff]}=await db.query("SELECT uid,username,phonenumber,smsoptin FROM Users WHERE lower(username)='cliff' AND uid=$1 AND smsoptin AND phonenumber IS NOT NULL",[req.user.uid]);
+          if(!cliff)return res.status(403).json({error:'Only Cliff can send a test to his own enabled phone.'});
+          const status=await sendSmsToUser(cliff,'BARn Boys TEST only. '+date+' recap: '+new URL('/history?recap='+date,baseURL())+' Reply STOP to opt out.',{kind:'recap_test'});
+          message='Test to Cliff: '+status;
+        }else{
+          if(JSON.stringify(req.body.players)!==JSON.stringify(rows.map(p=>p.username)))return res.status(409).json({error:'Recipients changed. Preview again.'});
+          message='Sent: '+await deliver(date,baseURL(),{ids,view},new Set(rows.map(p=>p.username)));
+        }
+      }
+      res.set('Cache-Control','no-store').json({...view,message,players:action==='send'?[]:rows.map(p=>p.username),canSend:enabled()&&date===parts().ymd,canTest:req.user.username.toLowerCase()==='cliff',aiReady:!!process.env.OPENAI_API_KEY});
+    }catch(e){res.status(500).json({error:'Could not process recap. Check the text log before retrying.'});}
+  });
   app.get('/api/recap',requireUser,async(req,res)=>{
     try{
       const date=req.query.date||parts().ymd;
       if(typeof date!=='string'||!/^\d{4}-\d\d-\d\d$/.test(date)||!Number.isFinite(Date.parse(date))||new Date(date).toISOString().slice(0,10)!==date) return res.status(400).json({error:'Invalid date'});
-      const {view}=await report(date);
+      const {view}=await report(date,true);
       const {rows:[user]}=await db.query(`SELECT SmsOptIn AND PhoneNumber IS NOT NULL AS eligible,
         COALESCE(SmsOptIn AND DailyRecapPhone=PhoneNumber::text,false) AS subscribed FROM Users WHERE UID=$1`,[req.user.uid]);
       res.set('Cache-Control','no-store').json({...view,...user,enabled:enabled()});
@@ -97,8 +146,17 @@ async function tick(now=new Date()){
   const base=process.env.PUBLIC_BASE_URL||process.env.RENDER_EXTERNAL_URL;
   if(!base||!base.startsWith('https://'))return;
   const date=local.ymd;
-  const {ids,view}=await report(date);
+  const data=await report(date);
+  if(process.env.OPENAI_API_KEY && data.view.stats.length){
+    const current=await report(date,true);
+    if(!current.view.ai && !current.view.edited) await report(date,true,true);
+  }
+  return deliver(date,base,data);
+}
+async function deliver(date,base,{ids,view},allowed){
+  let sent=0;
   for(const p of view.stats){
+    if(allowed&&!allowed.has(p.player))continue;
     const id=ids.get(p.player);
     const {rows:[user]}=await db.query(`WITH claimed AS (
         INSERT INTO DailyRecapDelivery(PlayDate,PlayerId,State)
@@ -109,8 +167,10 @@ async function tick(now=new Date()){
     const link=new URL('/history?recap='+date,base);
     const body=`BARn Boys: You went ${p.w}-${p.l} (${p.diff>0?'+':''}${p.diff}). Stats, awards & roast: ${link} Reply STOP to opt out.`;
     const status=await sendSmsToUser(user,body,{kind:'daily_recap'});
+    if(status==='sent')sent++;
     await db.query('UPDATE DailyRecapDelivery SET State=$3 WHERE PlayDate=$1 AND PlayerId=$2',[date,String(id),status]);
   }
+  return sent;
 }
 
 module.exports={init,mount,tick,highlights,deliveryWindow};
