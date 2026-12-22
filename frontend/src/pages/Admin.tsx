@@ -241,6 +241,7 @@ function RecapDesk(){
   useEffect(()=>{void run('preview','');},[]);
   return <section style={{display:'grid',gap:16,gridTemplateColumns:'minmax(0,1fr)',marginTop:22}}>
     <h2>The BARn Burner</h2>
+    <SubscriptionPanel refresh={()=>{setConfirm('');setData(null);void run('preview');}} />
     <label>Play date <input className="settings-input" type="date" value={date} disabled={busy} onChange={e=>{setDate(e.target.value);setData(null);setConfirm('');setError('');}} /></label>
     <button type="button" className="btn btn-secondary" disabled={busy} onClick={()=>run('preview')}>{busy?'Working…':'Preview recap'}</button>
     {error&&<p role="alert">{error}</p>}
@@ -264,5 +265,63 @@ function RecapDesk(){
         </div>}
       </>}
     </>}
+  </section>;
+}
+
+type Member={uid:number;username:string;version:string;state:string};
+type Roster={rows:Member[];changed:number};
+function SubscriptionPanel({refresh}:{refresh:()=>void}){
+  const {apiFetch}=useAuth();
+  const [rows,setRows]=useState<Member[]>([]);
+  const [picked,setPicked]=useState<number[]>([]);
+  const [confirmed,setConfirmed]=useState(false);
+  const [busy,setBusy]=useState(false);
+  const [message,setMessage]=useState('');
+  const available=rows.filter(p=>p.state==='Available');
+  const selected=available.filter(p=>picked.includes(p.uid));
+  const subscribed=rows.filter(p=>p.state==='Subscribed');
+  const excluded=rows.filter(p=>!['Available','Subscribed'].includes(p.state));
+  function choose(ids:number[]){setPicked(ids);setConfirmed(false);setMessage('');}
+  async function request(save=false){
+    if(busy || (save && (!selected.length||!confirmed)))return;
+    setBusy(true);setMessage('');
+    try{
+      const result=await apiFetch<Roster>('/api/recap/admin',{method:'POST',body:JSON.stringify(save?
+        {action:'subscribe',confirmed,selected:selected.map(({uid,version})=>({uid,version}))}:{action:'subscriptions'})});
+      setRows(result.rows);choose([]);
+      if(save){
+        setMessage('Subscribed '+result.changed+' of '+selected.length+'. '+(result.changed<selected.length?'Changed accounts were skipped. ':'')+'No texts sent.');
+        refresh();
+      }
+    }catch{setMessage('Could not verify subscriptions. Refresh the list before trying again.');setConfirmed(false);}
+    finally{setBusy(false);}
+  }
+  useEffect(()=>{void request();},[]);
+  return <section className="card" style={{padding:16,display:'grid',gap:12}}>
+    <h3>Daily recap subscriptions</h3>
+    <p>{subscribed.length} subscribed · {available.length} available · {excluded.length} excluded</p>
+    <p>Choose everyone who agreed to receive a recap text after playing. Scheduling permission alone doesn’t count.</p>
+    <div style={{display:'flex',flexWrap:'wrap',gap:8}}>
+      <button className="btn btn-secondary" disabled={busy||!available.length} onClick={()=>choose(available.map(p=>p.uid))}>Select all eligible players</button>
+      <button className="btn btn-secondary" disabled={busy||!picked.length} onClick={()=>choose([])}>Clear</button>
+      <button className="btn btn-secondary" disabled={busy} onClick={()=>request()}>Refresh list</button>
+    </div>
+    <div style={{display:'grid',gridTemplateColumns:'repeat(auto-fit,minmax(140px,1fr))',gap:4}}>
+      {available.map(p=><label key={p.uid} style={{display:'flex',alignItems:'center',gap:8,minHeight:44}}>
+        <input type="checkbox" disabled={busy} checked={picked.includes(p.uid)} style={{width:20,height:20}}
+          onChange={e=>choose(e.target.checked?[...picked,p.uid]:picked.filter(id=>id!==p.uid))}/>{p.username}</label>)}
+    </div>
+    {subscribed.length>0&&<p>Subscribed · {subscribed.map(p=>p.username).join(', ')}</p>}
+    {excluded.length>0&&<details><summary>Excluded players ({excluded.length})</summary>
+      {excluded.map(p=><p key={p.uid}>{p.username} · {p.state}</p>)}
+      <small>Players who opted out can subscribe again themselves under Results.</small>
+    </details>}
+    {!!picked.length&&<>
+      <strong>Selected · {selected.map(p=>p.username).join(', ')}</strong>
+      <label style={{display:'flex',gap:10,alignItems:'center'}}><input type="checkbox" style={{width:22,height:22,flexShrink:0}} disabled={busy} checked={confirmed} onChange={e=>setConfirmed(e.target.checked)}/>I confirm each selected player agreed to receive daily recap texts at their current number.</label>
+    </>}
+    <button className="btn btn-primary" disabled={busy||!confirmed||!picked.length} onClick={()=>request(true)}>Subscribe selected players ({picked.length})</button>
+    <small>Applies to future recaps only. Saving sends no text.</small>
+    {message&&<p role="status">{message}</p>}
   </section>;
 }
