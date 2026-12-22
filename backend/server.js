@@ -7,6 +7,7 @@ const usersRouter = require("./src/routes/users");
 const adminRouter = require("./src/routes/admin");
 const notify = require("./src/notify");
 const availability = require("./src/availability");
+const dailyRecap = require('./src/dailyRecap');
 const summary = require("./src/summary");
 const week = require("./src/routes/week");
 const fs = require("fs");
@@ -34,6 +35,7 @@ app.use(cors({
 app.use(express.json({ verify: (req, _res, buf) => { req.rawBody = buf; } })); // raw bytes needed for Telnyx signatures
 app.use(express.urlencoded({ extended: false })); // Twilio webhooks are form-encoded
 
+dailyRecap.mount(app);
 app.use("/api/games", gamesRouter);
 app.use("/api/users", usersRouter);
 app.use("/api/admin/week", week.admin);
@@ -71,11 +73,13 @@ const PORT = process.env.PORT || 3001;
 
 async function start() {
   await initDb();
+  await dailyRecap.init();
   // Queued availability texts and day-before reminders. ponytail: in-process timer, fine for one server instance.
   setInterval(() => {
     notify.sendDueInvites().catch((e) => console.error("invites:", e.message));
     notify.sendDueReminders().catch((e) => console.error("reminders:", e.message));
     availability.tick().catch((e) => console.error("weekly blast:", e.message));
+    dailyRecap.tick().catch((e) => console.error('daily recap:', e.message));
     summary.tick().catch((e) => console.error("weekly results text:", e.message));
   }, 60 * 1000);
   app.listen(PORT, () => console.log(`Server on ${PORT}`));
