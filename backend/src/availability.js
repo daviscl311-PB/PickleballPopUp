@@ -51,19 +51,33 @@ async function sendBlast(weekStart, now = new Date()) {
 
 // Texts the players who have not answered the weekly question yet (no reply of any kind, "None" and unreadable ones count as answers).
 // Once per poll: the row is claimed first. force (the admin's button) may send again after 2 minutes.
-async function nudge(weekStart, now = new Date(), { force = false } = {}) {
+const reminderBody = (s, weekStart, cutoff) => fill(s.nudge_text, { range: range(weekStart), cutoff: stamp(new Date(cutoff)) });
+async function nudge(weekStart, now = new Date(), { force = false, preview } = {}) {
   const s = await getSettings();
+  if(force){
+    const {rows:[poll]}=await db.query("SELECT CutoffAt FROM WeeklyPolls WHERE WeekStart=$1",[weekStart]);
+    if(!poll || new Date(poll.cutoffat)<=now) return {closed:true,sent:0};
+    if(!preview?.ids?.length || preview.text!==reminderBody(s,weekStart,poll.cutoffat)) return {changed:true,sent:0};
+  }
   const claimed = await db.query(
     `UPDATE WeeklyPolls SET NudgeSentAt = $2::timestamp
-     WHERE WeekStart = $1 AND (NudgeSentAt IS NULL OR ($3::boolean AND NudgeSentAt < $2::timestamp - INTERVAL '2 minutes'))
+     WHERE WeekStart = $1 AND CutoffAt > $2::timestamp AND (NudgeSentAt IS NULL OR ($3::boolean AND NudgeSentAt < $2::timestamp - INTERVAL '2 minutes'))
      RETURNING CutoffAt AS cutoffat`,
     [weekStart, now, force]
   );
   if (!claimed.rows.length) return { alreadySent: true, sent: 0 };
   const { rows: users } = await db.query(`${textable} AND UID NOT IN (SELECT UID FROM Availability WHERE WeekStart = $1)`, [weekStart]);
-  const text = fill(s.nudge_text, { range: range(weekStart), cutoff: stamp(new Date(claimed.rows[0].cutoffat)) });
-  for (const u of users) await sendSmsToUser(u, text, { kind: "week_nudge" });
-  return { alreadySent: false, sent: users.length };
+  const text = reminderBody(s,weekStart,claimed.rows[0].cutoffat);
+  const result={alreadySent:false,sent:0,failed:0,dry_run:0,skipped:0};
+  for(const u of users){
+    if(force && !preview.ids.includes(u.uid))continue;
+    const {rows:[current]}=await db.query(`${textable} AND UID=$1 AND NOT EXISTS
+      (SELECT 1 FROM Availability WHERE WeekStart=$2 AND UID=$1)`,[u.uid,weekStart]);
+    if(!current){result.skipped++;continue;}
+    const status=await sendSmsToUser(current,text,{kind:'week_nudge'});
+    result[status]=(result[status]||0)+1;
+  }
+  return result;
 }
 
 // Runs every minute: the blast on blast_day after blast_time, and the reminder to non-responders shortly before the cutoff.
@@ -165,6 +179,7 @@ async function getWeek(weekStart) {
   const { rows: roster } = await db.query("SELECT UID AS uid, Username AS username, SmsOptIn AS smsoptin FROM Users ORDER BY LOWER(Username)");
   const s = await getSettings();
   return {
+    reminderText: pollRows[0] ? reminderBody(s,weekStart,pollRows[0].cutoffat) : "",
     roster, weekStart, range: range(weekStart), poll: pollRows[0] || null, summary: sumRows[0] || null, settings: s, nextBlast: await nextBlast(s), days,
     games: Object.fromEntries(DAYS.map((d) => { const g = games.find((x) => x.day === d); return [d, g ? { gid: g.gid, time: g.gametime, location: g.location } : null]; })),
     none: av.filter((a) => a.status === "none").map((a) => ({ uid: a.uid, username: a.username, late: a.late })),
