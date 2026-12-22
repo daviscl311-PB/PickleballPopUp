@@ -255,7 +255,7 @@ function Dashboard({games,today}:{games:Game[];today:string}){
       score={kind==='most'?best.n+' games':kind==='chem'?signed(best.chem)+' pts':percent(best.win)}/>
   }
   return <div ref={top} className="pa">
-    <div className="pa-top"><h1 className="page-title">Player Analytics</h1><Link to="/history">Results ›</Link></div>
+    <div className="pa-top"><h1 className="page-title">BARnalytics</h1><Link to="/history">Results ›</Link></div>
     <div className="pa-pair">
       <Picker label="Player" value={person} options={people} set={pick}/>
       <Picker label="Date range" value={range} options={['All time','This month','7 days','30 days','90 days','365 days','Custom']} set={choose}/>
@@ -329,6 +329,6 @@ function Dashboard({games,today}:{games:Game[];today:string}){
 export default function PlayerAnalytics(){
   const {data,error,loading,refetch}=useApi<{today:string;games:Game[]}>('/api/games/analytics')
   if(error)return <div role="alert">{error} <button className="btn btn-secondary" onClick={refetch}>Retry</button></div>
-  if(loading||!data)return <p role="status">Loading player analytics…</p>
+  if(loading||!data)return <p role="status">Loading BARnalytics…</p>
   return <Dashboard {...data}/>
 }

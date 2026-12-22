@@ -39,7 +39,7 @@ export default function Results() {
       <div className="no-print" style={{ marginBottom: 20 }}>
         <div style={{display:'flex',flexWrap:'wrap',alignItems:'center',justifyContent:'space-between',gap:8}}>
           <div className="page-title">Results</div>
-          <Link className="btn btn-primary" to="/player-analytics">Player Analytics <ChevronRight size={16}/></Link>
+          <Link className="btn btn-primary" to="/player-analytics">BARnalytics <ChevronRight size={16}/></Link>
         </div>
         <div className="page-subtitle">Every session's games and player stats, in the format of the monthly report</div>
       </div>
