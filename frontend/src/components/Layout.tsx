@@ -9,7 +9,7 @@ const baseNavItems = [
   { to: '/calendar', label: 'Calendar', icon: CalendarDays },
   { to: '/leaderboard', label: 'Leaderboard', icon: Trophy },
   { to: '/history', label: 'Results', icon: ClipboardList },
-  { to: '/player-analytics', label: 'Player Analytics', icon: ChartNoAxesCombined },
+  { to: '/player-analytics', label: 'BARnalytics', icon: ChartNoAxesCombined },
   { to: '/settings', label: 'Settings', icon: SettingsIcon },
 ];
 
