@@ -222,7 +222,7 @@ export default function Admin() {
 }
 
 type Copy={notes?:string;scene?:string;summary?:string;target?:string;headline:string;sub:string;quip:string;roast:string;which:number;art?:string};
-type Edition=Recap & {optional?:{uid:number;username:string;selected:boolean}[];building?:boolean;buildStage?:string;reviewCode?:string;writer:boolean;artist:boolean;mediaStatus:string;players:string[];state:string;copy?:Copy;image:string;imageHash:string;version:string;message:string};
+type Edition=Recap & {history?:{username:string;state:string}[];remaining?:{uid:number;username:string}[];listKey?:string;optional?:{uid:number;username:string;selected:boolean}[];building?:boolean;buildStage?:string;reviewCode?:string;writer:boolean;artist:boolean;mediaStatus:string;players:string[];state:string;copy?:Copy;image:string;imageHash:string;version:string;message:string};
 function RecapDesk(){
   const {apiFetch}=useAuth();
   const [date,setDate]=useState('');
@@ -238,7 +238,7 @@ function RecapDesk(){
     if(busy)return;
     setBusy(true);setError('');setConfirm('');
     try{
-      const result=await apiFetch<Edition>('/api/recap/admin',{method:'POST',body:JSON.stringify({date:day||undefined,action,extraIds,confirm:action===confirm,players:data?.players,version:data?.version,imageHash:data?.imageHash,copy:action==='save'?copy:undefined})});
+      const result=await apiFetch<Edition>('/api/recap/admin',{method:'POST',body:JSON.stringify({date:day||undefined,action,extraIds,listKey:data?.listKey,names:data?.remaining?.filter(p=>extraIds?.includes(p.uid)).map(p=>p.username),confirm:action===confirm,players:data?.players,version:data?.version,imageHash:data?.imageHash,copy:action==='save'?copy:undefined})});
       setPicking(false);selectPanel('');setData(result);edit(result.copy);setDate(result.date);setSample('');
     }catch(e){setError(e instanceof Error?e.message:'Could not load recap');}
     finally{setBusy(false);}
@@ -347,12 +347,13 @@ function RecapDesk(){
   const [extraIds,setExtraIds]=useState<number[]>([]);
   const [panel,selectPanel]=useState('');
   const locked=data?.state==='approved';
+  const additional=data?.remaining?.filter(p=>extraIds.includes(p.uid))||[];
   const draft=data?.state==='draft';
   const row={display:'flex',alignItems:'center',gap:8,flexWrap:'wrap' as const};
   const stack={display:'grid',gap:12,minWidth:0,gridTemplateColumns:'minmax(0,1fr)'};
   const line={borderTop:'1px solid var(--line)',paddingTop:14};
   function toggle(name:string){setPicking(false);selectPanel(panel===name?'':name);setConfirm('');setError('')}
-  function discard(){edit(data?.copy);setSample('');setConfirm('');setError('');selectPanel('')}
+  function discard(){setPicking(false);edit(data?.copy);setSample('');setConfirm('');setError('');selectPanel('')}
   return <section style={{...stack,gap:18,marginTop:24}}>
     <header style={{...row,justifyContent:'space-between'}}>
       <h2>The BARn Burner</h2>
@@ -391,10 +392,38 @@ function RecapDesk(){
               <p style={{lineHeight:1.55,whiteSpace:'pre-wrap'}}>{copy.summary||data.headline}</p>
               {copy.roast&&<div style={{borderLeft:'3px solid var(--yellow)',paddingLeft:14,lineHeight:1.5}}><strong>Roast of the day</strong><p>{copy.roast}</p></div>}
             </>}
-            <div style={row}>
+            {locked&&!dirty&&!panel&&data.remaining&&<div style={{...stack,...line}}>
+              <details><summary style={{cursor:'pointer'}}>Text history · {data.history?.length||0}</summary>
+                {data.history?.map((p,i)=><div key={i} style={{...row,justifyContent:'space-between',paddingTop:6}}>
+                  <span>{p.username}</span><small>{p.state==='claimed'?'Pending':p.state}</small></div>)}
+                <small>Sent means accepted by the messaging service. Prior attempts are excluded.</small>
+              </details>
+              {!data.remaining.length?<small>No additional subscribers available.</small>:<>
+                <button className="btn btn-primary" disabled={busy} aria-expanded={picking} onClick={()=>{
+                  setPicking(!picking);setExtraIds([]);setConfirm('');setError('');
+                }}>{picking?'Cancel selection':'Add recipients'}</button>
+                {picking&&<>
+                  <small>Only selected subscribers get the original approved recap. Choose people who want this day’s recap.</small>
+                  <div style={{display:'grid',gridTemplateColumns:'repeat(auto-fit,minmax(125px,1fr))',gap:6}}>
+                    {data.remaining.map(p=><label key={p.uid} style={{...row,minHeight:40}}>
+                      <input type="checkbox" style={{width:19,height:19}} disabled={busy} checked={extraIds.includes(p.uid)}
+                        onChange={e=>{setConfirm('');setExtraIds(e.target.checked?[...extraIds,p.uid]:extraIds.filter(id=>id!==p.uid))}}/>{p.username}
+                    </label>)}
+                  </div>
+                  {confirm==='additional'?<div role="alert" style={stack}>
+                    <strong>Text the approved {date} recap only to {additional.map(p=>p.username).join(', ')}?</strong>
+                    <div style={row}>
+                      <button className="btn btn-secondary" disabled={busy} onClick={()=>setConfirm('')}>Back</button>
+                      <button className="btn btn-primary" disabled={busy||!additional.length} onClick={()=>run('additional',date,extraIds)}>Confirm and send to {additional.length}</button>
+                    </div>
+                  </div>:<button className="btn btn-primary" disabled={busy||!additional.length} onClick={()=>setConfirm('additional')}>Review selection ({additional.length})</button>}
+                </>}
+              </>}
+            </div>}
+            {!(locked&&picking)&&<div style={row}>
               {data.artist&&panel!=='Artwork'&&<button className="btn btn-secondary btn-sm" disabled={busy} onClick={draw}>{drawing?'Generating…':'Generate new artwork'}</button>}
               {['Write','Artwork'].map(name=><button key={name} className={'btn btn-sm '+(panel===name?'btn-primary':'btn-secondary')} disabled={busy} aria-expanded={panel===name} onClick={()=>toggle(name)}>{panel===name?'Back to preview':name==='Write'?'Edit recap':'Art options'}</button>)}
-            </div>
+            </div>}
             {panel&&<fieldset disabled={busy} style={{...stack,border:0,padding:0}}>
               {panel==='Write'?<>
         <label>{data.writer?'What happened today?':'Notable plays · copied into the summary when you rewrite all'}
