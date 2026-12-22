@@ -29,11 +29,26 @@ function editorial({date,stats}){
   if(ranked.every(p=>p.w*(best.w+best.l)===best.w*(p.w+p.l)))return {which:2,headline:'Nobody wins the argument',sub:'Everybody finished with the same win percentage.',quip:'The committee has ordered a rematch.',scene:'two players examining a line with a magnifying glass'};
   return {which,headline,sub,quip,scene};
 }
-async function art(scene){
+function shirtNames(view,scene,selected=[]){
+  if(selected.length)return selected;
+  const text=scene.toLowerCase();
+  const mentioned=view.stats.map(p=>p.player).filter(name=>{
+    const words=text.split(/[^a-z0-9]+/).join(' ');
+    return (' '+words+' ').includes(' '+name.toLowerCase().split(/[^a-z0-9]+/).join(' ')+' ');
+  });
+  return [...new Set([...mentioned,...view.stats.map(p=>p.player)])].slice(0,Math.min(4,Math.max(2,mentioned.length)));
+}
+async function art(scene,shirts=[]){
+  const cast=shirts.length?shirts.map((name,i)=>'Figure '+(i+1)+' from left: '+JSON.stringify(name.toUpperCase())).join('. '):'';
+  const prompt=[
+    'Single wide vintage sports newspaper editorial cartoon. Adult recreational pickleball players in a rustic timber barn gym. Cream paper, dramatic navy ink outlines, dot halftone comic shading, hilarious expressive faces, perforated yellow pickleballs. No borders.',
+    'Scene concept: '+scene,
+    cast?'Draw exactly '+shirts.length+' featured adults. Match actions to the named people. Adapt the concept to this cast. Shirt lettering is mandatory and overrides any no-text direction. From left to right: '+cast+'. Each wears a different solid contrasting team shirt with their own exact name in large bold uppercase block letters across their chest or upper back. Face each shirt toward the viewer. Keep arms, paddles and props clear of the names. Show each name exactly once. No other lettering, labels, numbers or words.':'No lettering.'
+  ].join(' ');
   const r=await fetch('https://api.openai.com/v1/images/generations',{method:'POST',signal:AbortSignal.timeout(90000),
     headers:{Authorization:'Bearer '+process.env.OPENAI_API_KEY,'Content-Type':'application/json'},
     body:JSON.stringify({model:process.env.RECAP_IMAGE_MODEL||'gpt-image-2',size:'1536x1024',quality:'medium',n:1,
-      prompt:'Single wide vintage sports newspaper editorial cartoon. No lettering, borders or writing. Two fictional adult recreational pickleball players in a rustic barn gym. Teal winner left, vermilion opponent right. Cream paper, dramatic navy ink outlines, dot halftone comic shading, hilarious expressive faces, perforated yellow pickleballs. Draw '+scene+'.'})});
+      prompt})});
   if(!r.ok)throw Error('Image provider '+r.status);
   const raw=(await r.json()).data[0].b64_json;
   return sharp(Buffer.from(raw,'base64')).resize(1056,704).png().toBuffer();
@@ -42,7 +57,7 @@ async function render(view,generate=false){
   const {headline,sub,quip,which,scene}=view.review||editorial(view);
   let image;
   if(view.review?.art)image=await sharp(Buffer.from(view.review.art.split(',')[1],'base64'),{limitInputPixels:4000000}).resize(1056,704).png().toBuffer();
-  if(generate&&process.env.OPENAI_API_KEY)try{image=await art(scene);}catch{console.warn('Using house illustration');}
+  if(generate&&process.env.OPENAI_API_KEY)try{image=await art(scene,shirtNames(view,scene));}catch{console.warn('Using house illustration');}
   if(!image&&which>=4){
     const sheet=sharp(path.join(__dirname,'plays.jpg'));
     const {width,height}=await sheet.metadata();
@@ -96,4 +111,4 @@ function mount(app){
     }catch{res.sendStatus(503);}
   });
 }
-module.exports={art,render,stored,media,mount};
+module.exports={shirtNames,art,render,stored,media,mount};

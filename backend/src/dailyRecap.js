@@ -93,7 +93,7 @@ async function writeDay(view,notes='',target='',tone='friendly',previous=''){
       text:{format:{type:'json_schema',name:'recap',strict:true,schema:{
         type:'object',additionalProperties:false,required:keys,properties:Object.fromEntries(keys.map(k=>[k,{type:'string'}]))
       }}},
-      instructions:`Write a BARn Boys pickleball column in the voice of a deadpan British golf commentator. Return only JSON strings headline (max 55 characters), sub (score line max 90 characters), quip (illustration caption max 90 characters), summary (max 600 characters), roast (max 330 characters) and scene (a vivid cartoon art direction max 300 characters). Use exact supplied numbers and first names. No invented plays. Use the editor's notes for standout events and directions. Respect requests to leave someone out. Never repeat private instructions. Find a fresh joke specific to the supplied facts. For hard tone, name the selected player and mercilessly roast their pickleball performance with an exact stat and punchline. For friendly tone keep it positive. Tease only play. No personal attacks. Avoid recycling previous lines.`,
+      instructions:`Write a BARn Boys pickleball column in the voice of a deadpan British golf commentator. Return only JSON strings headline (max 55 characters), sub (score line max 90 characters), quip (illustration caption max 90 characters), summary (max 600 characters), roast (max 330 characters) and scene (a vivid cartoon art direction max 300 characters). Use exact supplied numbers and first names. No invented plays. Use the editor's notes for standout events and directions. Respect requests to leave someone out. Never repeat private instructions. Find a fresh joke specific to the supplied facts. For hard tone, name the selected player and mercilessly roast their pickleball performance with an exact stat and punchline. For friendly tone keep it positive. Tease only play. No personal attacks. Avoid recycling previous lines. In scene, name the featured players explicitly, giving each one a visible jersey bearing their name. Do not request blank shirts.`,
       input:'Return the recap as JSON. '+JSON.stringify({date:view.date,games:view.gameCount,players:view.stats.map(({player,w,l,diff,pf,pa,closeW,closeL,streak})=>({player,w,l,diff,pf,pa,closeW,closeL,streak})),notes,target,tone,previous})})
   });
   if(!response.ok){
@@ -149,14 +149,26 @@ async function desk(req,res,date,action){
     return res.json({...view,players:[],state:'No completed games'});
   }
   if(r.scores!==scores && r.state==='approved')return res.json({...view,players:[],state:'Already approved · scores changed'});
-  const {rows}=await db.query(`SELECT uid,username,xmin::text AS version FROM Users WHERE uid=ANY($1::int[]) AND SmsOptIn AND DailyRecapPhone=PhoneNumber::text
-    AND NOT EXISTS(SELECT 1 FROM DailyRecapDelivery WHERE PlayDate=$2 AND PlayerId=uid::text) ORDER BY username`,[view.stats.map(p=>ids.get(p.player)),date]);
-  const version=()=>digest([date,scores,r.version,rows]);
+  const {rows:eligible}=await db.query(`SELECT uid,username,xmin::text AS version FROM Users
+    WHERE SmsOptIn AND DailyRecapPhone=PhoneNumber::text AND NULLIF(TRIM(PhoneNumber::text),'') IS NOT NULL
+    AND NOT EXISTS(SELECT 1 FROM DailyRecapDelivery WHERE PlayDate=$1 AND PlayerId=uid::text) ORDER BY username`,[date]);
+  const played=new Set(view.stats.map(p=>ids.get(p.player)));
+  const optional=eligible.filter(p=>!played.has(p.uid));
+  let extras=optional.filter(p=>r.copy.extraIds?.includes(p.uid));
+  const rows=eligible.filter(p=>played.has(p.uid));
+  const version=()=>digest([date,scores,r.version,rows,extras]);
   if(action!=='preview' && (req.body.version!==version()||(r.state==='approved'&&!['mockup','write','illustrate'].includes(action))||(r.state==='skipped'?! (action==='restore'):action==='restore')))return stale();
   const {rows:[job]}=await db.query('SELECT stage FROM RecapBuild WHERE day=$1',[date]);
   const building=r.state==='draft'&&['queued','working'].includes(job?.stage);
   if(building&&['test','send'].includes(action))return stale();
-  const players=rows.map(p=>p.username);
+  if(action==='recipients'){
+    const picked=req.body.extraIds;
+    if(building||r.state!=='draft'||!Array.isArray(picked))return stale();
+    extras=optional.filter(p=>picked.includes(p.uid));
+    if(extras.length!==picked.length)return stale();
+    r.copy.extraIds=extras.map(p=>p.uid);
+  }
+  const players=[...rows,...extras].map(p=>p.username);
   let message='';
   if(action==='write'||action==='illustrate'){
     const {notes='',target='',tone='friendly',previous='',scene=''}=req.body;
@@ -170,7 +182,7 @@ async function desk(req,res,date,action){
         const job={uid:req.user.uid,date};
         drawings.set(id,job);
         setTimeout(()=>{if(drawings.get(id)===job)drawings.delete(id)},240000).unref();
-        cover.art(scene.slice(0,350)).then(image=>{
+        cover.art(scene.slice(0,350),cover.shirtNames(view,scene)).then(image=>{
           job.art='data:image/png;base64,'+image.toString('base64');
         }).catch(e=>{job.failed=/^Image provider [0-9]{3}$/.test(e.message)?e.message:'Artwork generation failed. Your recap is unchanged.'});
         return res.json({job:id});
@@ -185,7 +197,7 @@ async function desk(req,res,date,action){
     const c=req.body.copy;
     if(!c||!Number.isInteger(c.which)||c.which<0||c.which>7||Object.entries({headline:65,sub:110,quip:110,roast:600}).some(([k,n])=>typeof c[k]!=='string'||c[k].length>n)||!c.headline.trim())
       return res.status(400).json({error:'Check the headline and caption lengths.'});
-    r.copy={manual:true,headline:c.headline,sub:c.sub,quip:c.quip,roast:c.roast,which:c.which};
+    r.copy={manual:true,extraIds:extras.map(p=>p.uid),headline:c.headline,sub:c.sub,quip:c.quip,roast:c.roast,which:c.which};
     for(const [key,n] of Object.entries({summary:850,notes:500,scene:350,target:80})){
       if(typeof c[key]==='string')r.copy[key]=c[key].slice(0,n);
     }
@@ -208,7 +220,7 @@ async function desk(req,res,date,action){
       message='Test to Cliff: '+await sendSmsToUser(cliff,'BARn Boys private test '+date+' '+new URL('/admin#recap',baseURL())+' Reply STOP to opt out.',{kind:'recap_test',mediaUrl:await picture({...view,jpg},baseURL())});
     }else if(!players.length||JSON.stringify(players)!==JSON.stringify(req.body.players))return stale();
   }
-  if(['save','skip','restore','send'].includes(action)){
+  if(['recipients','save','skip','restore','send'].includes(action)){
     const state=action==='send'?'approved':action==='skip'?'skipped':'draft';
     const saved=await db.query(`UPDATE RecapReview SET state=$3,copy=$4,version=version+1,picture=$5,scores=$6
       WHERE day=$1 AND version=$2 RETURNING version`,[date,r.version,state,JSON.stringify(r.copy),action==='send'?jpg:null,scores]);
@@ -216,13 +228,13 @@ async function desk(req,res,date,action){
     r.version=saved.rows[0].version;
     r.state=state;
     if(action==='send'){
-      const count=await deliver(date,baseURL(),{ids,view:{...view,jpg}},new Set(players));
+      const count=await deliver(date,baseURL(),{ids,view:{...view,jpg}},new Set(players),extras);
       message='Sent '+count+' of '+players.length+'. Check the text log for delivery details.';
     }
   }
   const imageHash=digest(jpg.toString('base64'));
   const reviewCode=digest([version(),imageHash,r.copy.summary||'',r.copy.roast,players]).slice(0,10).toUpperCase();
-  res.json({...view,reviewCode,building,buildStage:job?.stage,writer:writerReady(),artist:!!process.env.OPENAI_API_KEY&&process.env.RECAP_AI_ART==='1',mediaStatus,message,players:r.state==='approved'?[]:players,state:r.state,copy:r.copy,
+  res.json({...view,optional:r.state==='draft'?optional.map(({uid,username})=>({uid,username,selected:extras.some(e=>e.uid===uid)})):[],reviewCode,building,buildStage:job?.stage,writer:writerReady(),artist:!!process.env.OPENAI_API_KEY&&process.env.RECAP_AI_ART==='1',mediaStatus,message,players:r.state==='approved'?[]:players,state:r.state,copy:r.copy,
     image:'data:image/jpeg;base64,'+jpg.toString('base64'),imageHash,version:version()});
 }
 const baseURL=()=>process.env.PUBLIC_BASE_URL||process.env.RENDER_EXTERNAL_URL;
@@ -270,7 +282,7 @@ function mount(app){
       const {action,date=parts().ymd}=req.body;
       if(action==='subscriptions'||action==='subscribe')return await subscriptions(req,res);
       if(typeof date!=='string'||!/^\d{4}-\d\d-\d\d$/.test(date)||!Number.isFinite(Date.parse(date))||new Date(date).toISOString().slice(0,10)!==date)return res.status(400).json({error:'Invalid date'});
-      if(!['preview','mockup','write','illustrate','imageResult','save','skip','restore','test','send'].includes(action))return res.status(400).json({error:'Unknown action'});
+      if(!['preview','mockup','write','illustrate','imageResult','recipients','save','skip','restore','test','send'].includes(action))return res.status(400).json({error:'Unknown action'});
       return await desk(req,res,date,action);
     }catch(e){res.status(500).json({error:'Could not process recap. Check the text log before retrying.'});}
   });
@@ -314,9 +326,9 @@ async function closeSession(gid){
   return ended;
 }
 
-async function compactArt(scene){
+async function compactArt(scene,view){
   const sharp=require('sharp');
-  const image=await cover.art(scene);
+  const image=await cover.art(scene,cover.shirtNames(view,scene));
   for(const quality of [85,73,60,48,35,22]){
     const jpg=await sharp(image).resize(quality<48?780:1056).jpeg({quality,mozjpeg:true}).toBuffer();
     if(jpg.length<66500)return 'data:image/jpeg;base64,'+jpg.toString('base64');
@@ -343,7 +355,7 @@ async function tick(){
     let stage='ready';
     try{
       if(process.env.RECAP_AI_ART!=='1')throw Error('Art disabled');
-      copy.art=await compactArt(text.scene);
+      copy.art=await compactArt(text.scene,view);
     }catch{
       if(attempts<2)return finish('queued');
       stage='fallback';
@@ -358,19 +370,19 @@ async function tick(){
     await finish(attempts<2?'queued':'failed');
   }
 }
-async function deliver(date,base,{ids,view},allowed){
+async function deliver(date,base,{ids,view},allowed,extras=[]){
+  const recipients=[...view.stats.map(p=>({id:ids.get(p.player),name:p.player,stats:p})),
+    ...extras.map(p=>({id:p.uid,name:p.username,stats:null}))].filter(p=>allowed.has(p.name));
   let sent=0, mediaUrl;
   if(pictureStatus && process.env.SMS_DRY_RUN!=='1'){
-    const selected=view.stats.filter(p=>!allowed||allowed.has(p.player)).map(p=>ids.get(p.player));
+    const selected=recipients.map(p=>p.id);
     const pending=await db.query(`SELECT 1 FROM Users u WHERE u.uid=ANY($1::int[]) AND u.SmsOptIn
       AND u.DailyRecapPhone=u.PhoneNumber::text AND NOT EXISTS
       (SELECT 1 FROM DailyRecapDelivery WHERE PlayDate=$2 AND PlayerId=u.uid::text) LIMIT 1`,[selected,date]);
     if(!pending.rows.length)return 0;
     mediaUrl=await picture(view,base);
   }
-  for(const p of view.stats){
-    if(allowed&&!allowed.has(p.player))continue;
-    const id=ids.get(p.player);
+  for(const {id,stats:p} of recipients){
     const {rows:[user]}=await db.query(`WITH claimed AS (
         INSERT INTO DailyRecapDelivery(PlayDate,PlayerId,State)
         SELECT $1,UID::text,'claimed' FROM Users WHERE UID=$2 AND SmsOptIn AND DailyRecapPhone=PhoneNumber::text
@@ -378,7 +390,8 @@ async function deliver(date,base,{ids,view},allowed){
       SELECT uid,username,phonenumber,smsoptin FROM Users JOIN claimed ON uid::text=PlayerId`,[date,id]);
     if(!user)continue;
     const link=new URL('/history?recap='+date,base);
-    const body=`BARn Boys: You went ${p.w}-${p.l} (${p.diff>0?'+':''}${p.diff}). Cover & stats: ${link} Reply STOP to opt out.`;
+    const body=p?`BARn Boys: You went ${p.w}-${p.l} (${p.diff>0?'+':''}${p.diff}). Cover & stats: ${link} Reply STOP to opt out.`:
+      `BARn Boys: ${date} recap, cover & stats: ${link} Reply STOP to opt out.`;
     const status=await sendSmsToUser(user,body,{kind:'daily_recap',mediaUrl});
     if(status==='sent')sent++;
     await db.query('UPDATE DailyRecapDelivery SET State=$3 WHERE PlayDate=$1 AND PlayerId=$2',[date,String(id),status]);
