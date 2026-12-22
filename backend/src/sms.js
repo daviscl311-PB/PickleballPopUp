@@ -20,7 +20,23 @@ async function bandwidthToken(id, secret) {
 // picks one; otherwise the first provider whose variables are all set wins, in that order.
 // Without credentials, or with SMS_DRY_RUN=1, it logs instead of sending, so dev and teammates
 // without an account can run the app.
-async function sendSms(to, body) {
+let checkedUntil=0,capability='Unverified';
+async function pictureStatus(){
+  if(Date.now()<checkedUntil)return capability;
+  const {TWILIO_ACCOUNT_SID:sid,TWILIO_AUTH_TOKEN:token,TWILIO_FROM_NUMBER:from,SMS_PROVIDER:provider}=process.env;
+  if(!sid||!token||!from||(provider&&provider!=='twilio'))return 'SMS link only';
+  try{
+    const url=new URL('https://api.twilio.com/2010-04-01/Accounts/'+sid+'/IncomingPhoneNumbers.json');
+    url.searchParams.set('PhoneNumber',from);
+    const response=await fetch(url,{headers:{Authorization:'Basic '+Buffer.from(sid+':'+token).toString('base64')},signal:AbortSignal.timeout(5000)});
+    const number=(await response.json()).incoming_phone_numbers?.find(n=>n.phone_number===from);
+    const mms=number?.capabilities?.mms??number?.capabilities?.MMS;
+    capability=mms===true?'MMS supported':mms===false?'SMS link only':'MMS unverified';
+    checkedUntil=Date.now()+900000;
+  }catch{return 'MMS unverified';}
+  return capability;
+}
+async function sendSms(to, body, mediaUrl) {
   const { TWILIO_ACCOUNT_SID: sid, TWILIO_AUTH_TOKEN: token, TWILIO_FROM_NUMBER: from } = process.env;
   const { BANDWIDTH_ACCOUNT_ID: bwAcct, BANDWIDTH_CLIENT_ID: bwId, BANDWIDTH_CLIENT_SECRET: bwSecret,
           BANDWIDTH_APPLICATION_ID: bwApp, BANDWIDTH_FROM_NUMBER: bwFrom } = process.env;
@@ -59,9 +75,13 @@ async function sendSms(to, body) {
       Authorization: "Basic " + Buffer.from(`${sid}:${token}`).toString("base64"),
       "Content-Type": "application/x-www-form-urlencoded",
     },
-    body: new URLSearchParams({ To: to, From: from, Body: body }),
+    body: new URLSearchParams({ To: to, From: from, Body: body, ...(mediaUrl?{MediaUrl:mediaUrl}:{}) }),
   });
   const data = await res.json();
+  // Only fall back after an explicit rejection before Twilio created a message.
+  if(mediaUrl && !res.ok && res.status===400 && !data.sid && /media|mms|picture/i.test(data.message||'')){
+    return sendSms(to,body);
+  }
   if (!res.ok) throw new Error(`Twilio ${res.status}: ${data.message}`);
   return { sid: data.sid, status: data.status };
 }
@@ -77,13 +97,13 @@ async function log(user, gid, kind, direction, body, status, error) {
 // Texts one user (row needs uid, username, phonenumber, smsoptin) and records the outcome in SmsLog.
 // Opted-out users are never texted. Stored numbers are digits with country code.
 // Returns 'sent' | 'dry_run' | 'skipped' | 'failed'.
-async function sendSmsToUser(user, body, { kind, gid } = {}) {
+async function sendSmsToUser(user, body, { kind, gid, mediaUrl } = {}) {
   if (!user.smsoptin || !user.phonenumber) {
     await log(user, gid, kind, "out", body, "skipped", "no phone or not opted in");
     return "skipped";
   }
   try {
-    const r = await sendSms(`+${user.phonenumber}`, body);
+    const r = await sendSms(`+${user.phonenumber}`, body, mediaUrl);
     const status = r.dryRun ? "dry_run" : "sent";
     await log(user, gid, kind, "out", body, status);
     return status;
@@ -130,4 +150,4 @@ function validTelnyxSignature(req) {
   } catch { return false; }
 }
 
-module.exports = { sendSms, sendSmsToUser, log, validTwilioSignature, validBandwidthAuth, validTelnyxSignature };
+module.exports = { pictureStatus, sendSms, sendSmsToUser, log, validTwilioSignature, validBandwidthAuth, validTelnyxSignature };

@@ -2,7 +2,13 @@
 const db = require('./db');
 const { requireUser, requireAdmin } = require('./auth');
 const { playerStats } = require('./stats');
-const { sendSmsToUser } = require('./sms');
+const { sendSmsToUser,pictureStatus } = require('./sms');
+const cover=require('./cover');
+async function picture(view,base){
+  if(!pictureStatus || process.env.SMS_DRY_RUN==='1')return null;
+  const status=await pictureStatus();
+  return status==='SMS link only'?null:cover.media(view,base);
+}
 const { parts, venueTz, addDays } = require('./tz');
 
 async function finishedGames(where, params) {
@@ -51,7 +57,7 @@ const {stories,aiRoast}=require('./commentary');
 async function report(date, detailed=false, regenerate=false, endedOnly=false){
   const {ids,games}=await finishedGames("(g.GameTime AT TIME ZONE 'UTC' AT TIME ZONE $1)::date = $2"+(endedOnly?" AND g.Status='completed'":""),[venueTz(),date]);
   const stats=playerStats(games);
-  const view={date,stats,...highlights(stats,games,date)};
+  const view={date,gameCount:games.length,stats,...highlights(stats,games,date)};
   if(detailed && stats.length){
     const {games:prior}=await finishedGames("(g.GameTime AT TIME ZONE 'UTC' AT TIME ZONE $1)::date BETWEEN $2 AND $3",[venueTz(),addDays(date,-30),addDays(date,-1)]);
     const snapshot=JSON.stringify([games,prior]);
@@ -79,6 +85,8 @@ async function init(){
     ALTER TABLE Users ADD COLUMN IF NOT EXISTS RecapDeclined BOOLEAN NOT NULL DEFAULT FALSE,
       ADD COLUMN IF NOT EXISTS RecapConfirmedBy INTEGER,
       ADD COLUMN IF NOT EXISTS RecapConfirmedAt TIMESTAMPTZ;
+    CREATE TABLE IF NOT EXISTS RecapCovers(edition TEXT PRIMARY KEY,token TEXT UNIQUE NOT NULL,picture BYTEA NOT NULL,
+      expires TIMESTAMPTZ NOT NULL DEFAULT NOW()+INTERVAL '7 days');
     CREATE TABLE IF NOT EXISTS SessionRecapQueue(
       gid INTEGER PRIMARY KEY REFERENCES Games(GID) ON DELETE CASCADE,
       playdate DATE NOT NULL, queuedat TIMESTAMPTZ NOT NULL DEFAULT NOW());
@@ -129,6 +137,17 @@ async function subscriptions(req,res){
 }
 
 function mount(app){
+  cover.mount(app);
+  app.get('/api/recap/cover',requireUser,async(req,res)=>{
+    try{
+      const date=req.query.date;
+      if(typeof date!=='string'||!/^\d{4}-\d\d-\d\d$/.test(date)||!Number.isFinite(Date.parse(date)))return res.sendStatus(400);
+      const {view}=await report(date);
+      if(!view.stats.length)return res.sendStatus(404);
+      const jpg=(await cover.stored(view))?.picture||await cover.render(view);
+      res.set('Cache-Control','no-store').json({image:'data:image/jpeg;base64,'+jpg.toString('base64')});
+    }catch(e){res.sendStatus(503);}
+  });
   app.post('/api/recap/admin',requireAdmin,async(req,res)=>{
     try{
       const {action,date=parts().ymd}=req.body;
@@ -146,14 +165,14 @@ function mount(app){
           if(req.body.confirm!==true)return res.status(400).json({error:'Confirm test first'});
           const {rows:[cliff]}=await db.query("SELECT uid,username,phonenumber,smsoptin FROM Users WHERE lower(username)='cliff' AND uid=$1 AND smsoptin AND phonenumber IS NOT NULL",[req.user.uid]);
           if(!cliff)return res.status(403).json({error:'Only Cliff can send a test to his own enabled phone.'});
-          const status=await sendSmsToUser(cliff,'BARn Boys TEST only. '+date+' recap: '+new URL('/history?recap='+date,baseURL())+' Reply STOP to opt out.',{kind:'recap_test'});
+          const status=await sendSmsToUser(cliff,'BARn Boys TEST only. '+date+' recap: '+new URL('/history?recap='+date,baseURL())+' Reply STOP to opt out.',{kind:'recap_test',mediaUrl:await picture(view,baseURL())});
           message='Test to Cliff: '+status;
         }else{
           if(JSON.stringify(req.body.players)!==JSON.stringify(rows.map(p=>p.username)))return res.status(409).json({error:'Recipients changed. Preview again.'});
           message='Sent: '+await deliver(date,baseURL(),{ids,view},new Set(rows.map(p=>p.username)));
         }
       }
-      res.set('Cache-Control','no-store').json({...view,message,players:action==='send'?[]:rows.map(p=>p.username),canSend:enabled()&&date===parts().ymd,canTest:req.user.username.toLowerCase()==='cliff',aiReady:!!process.env.OPENAI_API_KEY});
+      res.set('Cache-Control','no-store').json({...view,mediaStatus:await pictureStatus(),message,players:action==='send'?[]:rows.map(p=>p.username),canSend:enabled()&&date===parts().ymd,canTest:req.user.username.toLowerCase()==='cliff',aiReady:!!process.env.OPENAI_API_KEY});
     }catch(e){res.status(500).json({error:'Could not process recap. Check the text log before retrying.'});}
   });
   app.get('/api/recap',requireUser,async(req,res)=>{
@@ -220,7 +239,15 @@ async function tick(){
   }finally{running=false;}
 }
 async function deliver(date,base,{ids,view},allowed){
-  let sent=0;
+  let sent=0, mediaUrl;
+  if(pictureStatus && process.env.SMS_DRY_RUN!=='1'){
+    const selected=view.stats.filter(p=>!allowed||allowed.has(p.player)).map(p=>ids.get(p.player));
+    const pending=await db.query(`SELECT 1 FROM Users u WHERE u.uid=ANY($1::int[]) AND u.SmsOptIn
+      AND u.DailyRecapPhone=u.PhoneNumber::text AND NOT EXISTS
+      (SELECT 1 FROM DailyRecapDelivery WHERE PlayDate=$2 AND PlayerId=u.uid::text) LIMIT 1`,[selected,date]);
+    if(!pending.rows.length)return 0;
+    mediaUrl=await picture(view,base);
+  }
   for(const p of view.stats){
     if(allowed&&!allowed.has(p.player))continue;
     const id=ids.get(p.player);
@@ -231,8 +258,8 @@ async function deliver(date,base,{ids,view},allowed){
       SELECT uid,username,phonenumber,smsoptin FROM Users JOIN claimed ON uid::text=PlayerId`,[date,id]);
     if(!user)continue;
     const link=new URL('/history?recap='+date,base);
-    const body=`BARn Boys: You went ${p.w}-${p.l} (${p.diff>0?'+':''}${p.diff}). Stats, awards & roast: ${link} Reply STOP to opt out.`;
-    const status=await sendSmsToUser(user,body,{kind:'daily_recap'});
+    const body=`BARn Boys: You went ${p.w}-${p.l} (${p.diff>0?'+':''}${p.diff}). Cover & stats: ${link} Reply STOP to opt out.`;
+    const status=await sendSmsToUser(user,body,{kind:'daily_recap',mediaUrl});
     if(status==='sent')sent++;
     await db.query('UPDATE DailyRecapDelivery SET State=$3 WHERE PlayDate=$1 AND PlayerId=$2',[date,String(id),status]);
   }
