@@ -3,7 +3,7 @@
 const test = require('node:test');
 const assert = require('node:assert/strict');
 const sent = [], claimed = new Set();
-let games = [];
+let games = [], jobs = [];
 const eligible = new Set([1, 3, 5]); // 5 is scheduled but did not play
 function stub(path, exports) {
   const id = require.resolve(path);
@@ -15,6 +15,8 @@ stub('./sms', { async sendSmsToUser(user, body) {
   return 'dry_run';
 } });
 stub('./db', { async query(sql, params) {
+  if(sql.startsWith('SELECT gid,playdate'))return {rows:jobs.slice()};
+  if(sql.startsWith('DELETE FROM SessionRecapQueue')){jobs=jobs.filter(j=>j.gid!==params[0]);return {rows:[]};}
   if (sql.includes('FROM SubGames')) {
     assert.match(sql, /sg.Status = 'completed'/);
     assert.equal(params[1], '2026-12-21');
@@ -34,12 +36,12 @@ stub('./db', { async query(sql, params) {
 } });
 process.env.VENUE_TZ = 'America/Chicago';
 process.env.PUBLIC_BASE_URL = 'https://example.invalid';
-const { tick, deliveryWindow, highlights } = require('./dailyRecap');
+const { tick, highlights } = require('./dailyRecap');
 const atTwo = new Date('2026-12-21T20:00:00Z');
 
-test('empty reports and local delivery hours', () => {
+test('empty reports', () => {
   assert.equal(highlights([], [], '2026-12-21').roast, '');
-  assert.deepEqual([13,14,19,20].map(h => deliveryWindow({ h })), [false,true,true,false]);
+
 });
 
 test('completed players only, separate consent, one text per player across sessions and concurrent ticks', async () => {
@@ -49,13 +51,16 @@ test('completed players only, separate consent, one text per player across sessi
   games = [1,2].flatMap(sgid => [1,2,3,4].map(uid => ({
     sgid, gid: sgid, uid, username: 'Player' + uid, team: uid < 3 ? 1 : 2, s1: 9, s2: 5
   })));
+  await tick(atTwo); // No session has ended. The old timer must not send.
+  assert.equal(sent.length,0);
+  jobs=[{gid:1,playdate:'2026-12-21'}];
   process.env.DAILY_RECAP_ENABLED = '0';
   await tick(atTwo);
   process.env.DAILY_RECAP_ENABLED = '1';
-  await tick(new Date('2026-12-21T19:55:00Z'));
   assert.equal(sent.length, 0);
   await Promise.all([tick(atTwo), tick(atTwo)]);
-  await tick(new Date('2026-12-21T20:05:00Z'));
+  jobs=[{gid:2,playdate:'2026-12-21'}];
+  await tick();
   assert.deepEqual(sent.map(x => x.uid).sort(), [1,3]);
   assert.ok(sent.find(x => x.uid === 1).body.includes('2-0 (+8)'));
   assert.ok(sent.find(x => x.uid === 3).body.includes('0-2 (-8)'));

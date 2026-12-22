@@ -45,11 +45,11 @@ function highlights(stats,games,date){
   return {headline:`${best.player} leads at ${best.w}-${best.l} (${best.winPct}%). Games: ${games.length}. Players: ${stats.length}. Shutouts: ${games.filter(g=>!g.s1||!g.s2).length}.`,awards,roast:best.winPct===last.winPct?'Everybody tied on win percentage. An extraordinary amount of laundry for a draw.':jokes[(Number(date.slice(-2))+games.length)%jokes.length]};
 }
 
-function deliveryWindow(now){return now.h>=14 && now.h<20;}
+
 
 const {stories,aiRoast}=require('./commentary');
-async function report(date, detailed=false, regenerate=false){
-  const {ids,games}=await finishedGames("(g.GameTime AT TIME ZONE 'UTC' AT TIME ZONE $1)::date = $2",[venueTz(),date]);
+async function report(date, detailed=false, regenerate=false, endedOnly=false){
+  const {ids,games}=await finishedGames("(g.GameTime AT TIME ZONE 'UTC' AT TIME ZONE $1)::date = $2"+(endedOnly?" AND g.Status='completed'":""),[venueTz(),date]);
   const stats=playerStats(games);
   const view={date,stats,...highlights(stats,games,date)};
   if(detailed && stats.length){
@@ -71,11 +71,14 @@ async function report(date, detailed=false, regenerate=false){
         [date,snapshot,edition,view.roast,view.ai]);
     }
   }
-  return {ids,view};
+  return {ids,view,games};
 }
 
 async function init(){
   await db.query(`ALTER TABLE Users ADD COLUMN IF NOT EXISTS DailyRecapPhone TEXT;
+    CREATE TABLE IF NOT EXISTS SessionRecapQueue(
+      gid INTEGER PRIMARY KEY REFERENCES Games(GID) ON DELETE CASCADE,
+      playdate DATE NOT NULL, queuedat TIMESTAMPTZ NOT NULL DEFAULT NOW());
     CREATE TABLE IF NOT EXISTS DailyEdition(PlayDate DATE PRIMARY KEY,Snapshot TEXT,Edition INT,Roast TEXT,AI BOOLEAN);
     CREATE TABLE IF NOT EXISTS DailyRecapDelivery (
       PlayDate DATE NOT NULL, PlayerId TEXT NOT NULL, State TEXT NOT NULL,
@@ -140,18 +143,47 @@ function mount(app){
   });
 }
 
-async function tick(now=new Date()){
-  const local=parts(now);
-  if(!enabled()||!deliveryWindow(local)||local.min%5!==0)return;
-  const base=process.env.PUBLIC_BASE_URL||process.env.RENDER_EXTERNAL_URL;
-  if(!base||!base.startsWith('https://'))return;
-  const date=local.ymd;
-  const data=await report(date);
-  if(process.env.OPENAI_API_KEY && data.view.stats.length){
-    const current=await report(date,true);
-    if(!current.view.ai && !current.view.edited) await report(date,true,true);
-  }
-  return deliver(date,base,data);
+// Record the close and enqueue atomically. Old sessions are never backfilled at startup.
+async function closeSession(gid){
+  const result=await db.query(`WITH ended AS (
+    UPDATE Games SET Status='completed',EndedAt=NOW()
+    WHERE GID=$1 AND Status='in_progress'
+      AND NOT EXISTS(SELECT 1 FROM SubGames WHERE GID=$1 AND Status='in_progress')
+    RETURNING GID,(GameTime AT TIME ZONE 'UTC' AT TIME ZONE $2)::date AS playdate
+  ), queued AS (
+    INSERT INTO SessionRecapQueue(gid,playdate)
+    SELECT gid,playdate FROM ended WHERE $3::boolean AND EXISTS (
+      SELECT 1 FROM SubGames WHERE GID=$1 AND Status='completed')
+    ON CONFLICT DO NOTHING RETURNING gid
+  ) SELECT ended.gid,queued.gid IS NOT NULL AS queued FROM ended LEFT JOIN queued USING(gid)`,
+  [gid,venueTz(),enabled()]);
+  return result.rows[0];
+}
+
+// Called immediately after End Session. The server timer only recovers interrupted work.
+let running=false;
+async function tick(){
+  if(!enabled()||running)return;
+  const base=baseURL();
+  if(!base?.startsWith('https://'))return;
+  running=true;
+  try{
+    const {rows}=await db.query(`SELECT gid,playdate FROM SessionRecapQueue
+      WHERE queuedat > NOW()-INTERVAL '1 day' ORDER BY queuedat`);
+    for(const job of rows){
+      const date=job.playdate;
+      const data=await report(date,false,false,true);
+      const participants=new Set(data.games.filter(g=>g.gid===job.gid).flatMap(g=>[...g.team1,...g.team2]));
+      if(participants.size){
+        if(process.env.OPENAI_API_KEY){
+          const current=await report(date,true);
+          if(!current.view.edited)await report(date,true,true);
+        }
+        await deliver(date,base,data,participants);
+      }
+      await db.query('DELETE FROM SessionRecapQueue WHERE gid=$1',[job.gid]);
+    }
+  }finally{running=false;}
 }
 async function deliver(date,base,{ids,view},allowed){
   let sent=0;
@@ -173,4 +205,4 @@ async function deliver(date,base,{ids,view},allowed){
   return sent;
 }
 
-module.exports={init,mount,tick,highlights,deliveryWindow};
+module.exports={init,mount,tick,highlights,closeSession};
