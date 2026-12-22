@@ -6,6 +6,7 @@ import Events from './pages/Events';
 import EventDetail from './pages/EventDetail';
 import Leaderboard from './pages/Leaderboard';
 import Results from './pages/Results';
+import PlayerAnalytics from './pages/PlayerAnalytics';
 import SessionReport from './pages/SessionReport';
 import Calendar from './pages/Calendar';
 import Settings from './pages/Settings';
@@ -42,6 +43,7 @@ function AppRoutes() {
       </Route>
       <Route path="/" element={<ProtectedRoute><Layout /></ProtectedRoute>}>
         <Route index element={<Navigate to="/events" replace />} />
+        <Route path="player-analytics" element={<PlayerAnalytics />} />
         <Route path="events" element={<Events />} />
         <Route path="events/:id" element={<EventDetail />} />
         <Route path="calendar" element={<Calendar />} />
