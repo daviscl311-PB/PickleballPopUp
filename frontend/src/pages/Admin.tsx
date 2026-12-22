@@ -222,7 +222,7 @@ export default function Admin() {
 }
 
 type Copy={notes?:string;scene?:string;summary?:string;target?:string;headline:string;sub:string;quip:string;roast:string;which:number;art?:string};
-type Edition=Recap & {writer:boolean;artist:boolean;mediaStatus:string;players:string[];state:string;copy?:Copy;image:string;imageHash:string;version:string;message:string};
+type Edition=Recap & {building?:boolean;buildStage?:string;reviewCode?:string;writer:boolean;artist:boolean;mediaStatus:string;players:string[];state:string;copy?:Copy;image:string;imageHash:string;version:string;message:string};
 function RecapDesk(){
   const {apiFetch}=useAuth();
   const [date,setDate]=useState('');
@@ -316,7 +316,12 @@ function RecapDesk(){
     const prompt='Write a witty BARn Boys pickleball newspaper recap for '+date+'. Give a short headline, caption, summary and sharp roast targeting '+(copy.target||data.stats[0].player)+' based on actual play. Notes: '+(copy.notes||'none')+'. Records: '+data.stats.map(p=>p.player+' '+p.w+'-'+p.l+' margin '+p.diff).join(', ')+'. Also generate a 3:2 landscape vintage halftone editorial cartoon, no text, adult pickleball players inside a timber barn. Scene: '+(copy.scene||copy.notes||copy.headline);
     try{await navigator.clipboard.writeText(prompt);setError('Prompt copied. Paste it in ChatGPT, then upload the illustration here.');}catch{window.prompt('Copy your ChatGPT prompt',prompt)}
   }
-  useEffect(()=>{void run('preview','');},[]);
+  useEffect(()=>{void run('preview',new URLSearchParams(window.location.search).get('day')||'');},[]);
+  useEffect(()=>{
+    if(!data?.building||busy||dirty||error)return;
+    const timer=setTimeout(()=>void run('preview',date),5000);
+    return ()=>clearTimeout(timer);
+  },[data,busy,dirty,date,error]);
   const [panel,selectPanel]=useState('');
   const locked=data?.state==='approved';
   const draft=data?.state==='draft';
@@ -340,7 +345,10 @@ function RecapDesk(){
     </header>
     {!data&&<p role="status">{busy?'Loading recap…':error||'Choose a play date.'}</p>}
     {data&&<>
-      <div style={{display:'grid',gridTemplateColumns:'repeat(auto-fit,minmax(min(100%,330px),1fr))',gap:24,alignItems:'start'}}>
+      {data.building?<div role="status" style={{...stack,padding:22,background:'var(--green-light)',borderRadius:10}}>
+        <strong>Preparing your private recap…</strong>
+        <p>The summary, roast and illustration will appear here automatically. No texts have been sent.</p>
+      </div>:<div style={{display:'grid',gridTemplateColumns:'repeat(auto-fit,minmax(min(100%,330px),1fr))',gap:24,alignItems:'start'}}>
         {data.image&&<figure style={{minWidth:0,textAlign:'center'}}>
           <img alt={sample?'Private sample cover':'Recap cover'} src={sample||data.image} style={{display:'block',width:'100%',maxWidth:480,borderRadius:8,margin:'auto'}}/>
           {dirty&&<figcaption style={{marginTop:6,fontSize:13}}>{sample?'Private preview':'Previous cover · preview to update'}</figcaption>}
@@ -350,6 +358,8 @@ function RecapDesk(){
             <span className="badge badge-green">{draft?'Private draft':locked?'Approved · locked':data.state==='skipped'?'Skipped':data.state}</span>
             <small>{draft?'Manual approval only':locked?'Changes here are practice only.':'Automatic texts off'}</small>
           </div>
+          {draft&&!dirty&&data.buildStage==='failed'&&<p role="alert">AI generation failed. Use Edit recap and Change artwork to retry.</p>}
+          {draft&&!dirty&&data.buildStage==='fallback'&&!copy?.art&&<p>Using a house illustration. Choose Change artwork to retry AI.</p>}
           {data.message&&<p>{data.message}</p>}
           {error&&<p role="alert">{error}</p>}
           {data.state==='skipped'&&<button className="btn btn-secondary" disabled={busy} onClick={()=>run('restore')}>Restore private draft</button>}
@@ -397,6 +407,7 @@ function RecapDesk(){
               <button className="btn btn-secondary btn-sm" disabled={busy} onClick={discard}>Discard edits</button>
             </div>}
             {draft&&!dirty&&!panel&&<div style={{...stack,...line}}>
+              <small>Review code <strong>{data.reviewCode}</strong></small>
               <small>{data.mediaStatus} · {data.players.join(', ')||'No eligible recipients'}</small>
           <div style={{display:'flex',gap:8,flexWrap:'wrap'}}>
             <button className="btn btn-secondary" disabled={busy} onClick={()=>run('skip')}>Skip day</button>
@@ -412,7 +423,7 @@ function RecapDesk(){
             </div>}
           </>}
         </div>
-      </div>
+      </div>}
       {!!data.stats.length&&<details style={line}><summary style={{cursor:'pointer',fontWeight:600}}>Game stats &amp; awards</summary>
         <div style={{marginTop:12}}><Breakdown data={{...data,roast:'',summary:'',published:false}}/></div>
       </details>}
