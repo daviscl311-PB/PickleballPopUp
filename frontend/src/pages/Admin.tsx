@@ -221,7 +221,7 @@ export default function Admin() {
   );
 }
 
-type Edition=Recap & {players:string[];canTest:boolean;canSend:boolean;aiReady:boolean;message:string};
+type Edition=Recap & {mediaStatus:string;players:string[];canTest:boolean;canSend:boolean;aiReady:boolean;message:string};
 function RecapDesk(){
   const {apiFetch}=useAuth();
   const [date,setDate]=useState('');
@@ -247,6 +247,7 @@ function RecapDesk(){
     {error&&<p role="alert">{error}</p>}
     {data&&<>
       <div role="status"><strong>{data.canSend?'Group delivery enabled':'Group delivery off for this date'}</strong>
+        <p>Illustrated recap · {data.mediaStatus}</p>
         <p>{data.players.length} eligible, unsent · {data.players.join(', ')||'No recipients'}</p>
         <p>{data.message}</p>
       </div>

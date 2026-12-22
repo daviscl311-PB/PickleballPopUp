@@ -132,7 +132,7 @@ function DailyRecap() {
       {data && <>
         <Breakdown data={data} />
         <strong>Daily texts · {data.subscribed ? 'Subscribed' : 'Off'}</strong>
-        <p>Get your record and a link to the group stats and roast. After the session ends, you’ll get up to one text per play day. Message and data rates may apply. Reply STOP to stop all texts.</p>
+        <p>Get an illustrated recap by MMS or a text link with your record, group stats and roast. After the session ends, you’ll get up to one text per play day. Message and data rates may apply. Reply STOP to stop all texts.</p>
         {!data.enabled && <small>Preview mode. Automatic recap texts are paused.</small>}
         {data.eligible || data.subscribed ? <button className="btn btn-secondary" disabled={busy} type="button" onClick={toggle}>
           {busy ? 'Saving…' : data.subscribed ? 'Turn off daily recaps' : 'Subscribe to daily recap texts'}
@@ -142,9 +142,26 @@ function DailyRecap() {
   </details>;
 }
 
+function Cover({date}:{date:string}){
+  const {apiFetch}=useAuth();
+  const [image,setImage]=useState('');
+  useEffect(()=>{
+    let active=true;
+    apiFetch<{image:string}>('/api/recap/cover?date='+encodeURIComponent(date))
+      .then(r=>{if(active)setImage(r.image);}).catch(()=>{if(active)setImage('failed');});
+    return ()=>{active=false;};
+  },[date,apiFetch]);
+  if(!image||image==='failed')return null;
+  return <figure style={{margin:'0 auto',width:'100%',maxWidth:540}}>
+    <img src={image} alt={'The BARn Burner illustrated recap for '+date} style={{width:'100%',borderRadius:6}}/>
+    <a className="btn btn-secondary btn-sm" href={image} download={'BARn-Burner-'+date+'.jpg'}>Save cover</a>
+  </figure>;
+}
+
 export function Breakdown({data}:{data:Recap}){
   const {username}=useAuth();
   return <div style={{display:'grid',gap:12,minWidth:0,gridTemplateColumns:'minmax(0,1fr)'}}>
+        {!!data.stats.length && <Cover key={data.date+data.roast} date={data.date}/> }
         <h2 className="report-heading">{data.headline}</h2>
         {data.awards.map(item=><div key={item}>{item}</div>)}
         {data.roast && <div style={{borderLeft:'4px solid #e29b32',padding:'8px 14px'}}><strong>Roast of the day</strong><p>{data.roast}</p></div>}
