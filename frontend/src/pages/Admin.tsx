@@ -269,7 +269,10 @@ function RecapDesk(){
     try{
       const result=await apiFetch<Copy&{image:string}>('/api/recap/admin',{method:'POST',body:JSON.stringify({date,action,version:data?.version,...extra})});
       if(action==='mockup')setSample(result.image);
-      else if(action==='illustrate'&&result.art)await upload(new File([await (await fetch(result.art)).blob()],'scene.png'));
+      else if(action==='illustrate'&&result.art){
+        const bytes=Uint8Array.from(atob(result.art.split(',')[1]),ch=>ch.charCodeAt(0));
+        await upload(new File([bytes],'scene.png',{type:'image/png'}));
+      }
       else change(result);
     }catch(e){setError(e instanceof Error?e.message:'Generation failed');}finally{setBusy(false)}
   }
