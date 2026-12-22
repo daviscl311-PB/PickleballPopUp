@@ -113,6 +113,24 @@ async function finishedGames(where, params) {
   return [...games.values()];
 }
 
+// One chronological feed for all analytics. Keep phone, account and attendance data out.
+router.get('/analytics',requireUser,async(req,res)=>{
+  try{
+    const {rows}=await db.query(`
+      SELECT g.gid, to_char(g.gametime AT TIME ZONE 'UTC' AT TIME ZONE $1,'YYYY-MM-DD') AS day,
+        row_number() OVER (PARTITION BY g.gid ORDER BY sg.createdat,sg.sgid)::int AS n,
+        sg.team1score AS a, sg.team2score AS b,
+        array_agg(u.username ORDER BY u.username) FILTER (WHERE p.team=1) AS leftside,
+        array_agg(u.username ORDER BY u.username) FILTER (WHERE p.team=2) AS rightside
+      FROM subgames sg JOIN games g ON sg.gid=g.gid
+      JOIN subgameplayers p ON p.sgid=sg.sgid JOIN users u ON u.uid=p.uid
+      WHERE sg.status='completed'
+      GROUP BY g.gid,g.gametime,sg.sgid,sg.createdat,sg.team1score,sg.team2score
+      ORDER BY g.gametime,g.gid,sg.createdat,sg.sgid`,[venueTz()]);
+    res.set('Cache-Control','private, no-store').json({today:parts().ymd,games:rows});
+  }catch(e){console.error(e);res.status(500).json({error:'Could not load player analytics'});}
+});
+
 /* RESULTS: sessions and combined player stats for a date range (venue dates, default this month) */
 router.get("/results", async (req, res) => {
   try {
