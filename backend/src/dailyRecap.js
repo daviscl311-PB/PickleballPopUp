@@ -76,6 +76,9 @@ async function report(date, detailed=false, regenerate=false, endedOnly=false){
 
 async function init(){
   await db.query(`ALTER TABLE Users ADD COLUMN IF NOT EXISTS DailyRecapPhone TEXT;
+    ALTER TABLE Users ADD COLUMN IF NOT EXISTS RecapDeclined BOOLEAN NOT NULL DEFAULT FALSE,
+      ADD COLUMN IF NOT EXISTS RecapConfirmedBy INTEGER,
+      ADD COLUMN IF NOT EXISTS RecapConfirmedAt TIMESTAMPTZ;
     CREATE TABLE IF NOT EXISTS SessionRecapQueue(
       gid INTEGER PRIMARY KEY REFERENCES Games(GID) ON DELETE CASCADE,
       playdate DATE NOT NULL, queuedat TIMESTAMPTZ NOT NULL DEFAULT NOW());
@@ -85,7 +88,10 @@ async function init(){
       ClaimedAt TIMESTAMPTZ DEFAULT NOW(), PRIMARY KEY(PlayDate,PlayerId));
     CREATE OR REPLACE FUNCTION clear_daily_consent() RETURNS trigger LANGUAGE plpgsql AS $$
     BEGIN
-      IF NOT NEW.SmsOptIn OR OLD.PhoneNumber IS DISTINCT FROM NEW.PhoneNumber THEN NEW.DailyRecapPhone := NULL; END IF;
+      IF NOT NEW.SmsOptIn OR OLD.PhoneNumber IS DISTINCT FROM NEW.PhoneNumber THEN
+        IF OLD.DailyRecapPhone IS NOT NULL THEN NEW.RecapDeclined := TRUE; END IF;
+        NEW.DailyRecapPhone := NULL;
+      END IF;
       RETURN NEW;
     END; $$;
     DROP TRIGGER IF EXISTS reset_daily_optin ON Users;
@@ -95,10 +101,38 @@ async function init(){
 const enabled = ()=>process.env.DAILY_RECAP_ENABLED==='1';
 
 const baseURL=()=>process.env.PUBLIC_BASE_URL||process.env.RENDER_EXTERNAL_URL;
+// An admin records permission already obtained from the players. Never send from here.
+async function subscriptions(req,res){
+  const {action,selected,confirmed}=req.body;
+  let changed=0;
+  if(action==='subscribe'){
+    if(confirmed!==true || !Array.isArray(selected) || !selected.length ||
+      !selected.every(p=>p && Number.isSafeInteger(p.uid) && typeof p.version==='string' && /^\d+$/.test(p.version)))
+      return res.status(400).json({error:'Select players and confirm their permission first.'});
+    // Match the exact reviewed rows. Skip concurrent phone, consent and identity changes.
+    const result=await db.query(`UPDATE Users u SET DailyRecapPhone=u.PhoneNumber::text,
+      RecapConfirmedBy=$1, RecapConfirmedAt=NOW()
+      FROM jsonb_to_recordset($2::jsonb) AS chosen(uid integer,version text)
+      WHERE u.uid=chosen.uid AND u.xmin::text=chosen.version AND u.SmsOptIn
+        AND NULLIF(TRIM(u.PhoneNumber),'') IS NOT NULL AND u.DailyRecapPhone IS NULL
+        AND NOT u.RecapDeclined RETURNING u.uid`,[req.user.uid,JSON.stringify(selected)]);
+    changed=result.rows.length;
+  }
+  const {rows}=await db.query(`SELECT uid,username,xmin::text AS version,
+    CASE WHEN NOT SmsOptIn THEN 'Texts off'
+      WHEN NULLIF(TRIM(PhoneNumber),'') IS NULL THEN 'No phone'
+      WHEN DailyRecapPhone=PhoneNumber::text THEN 'Subscribed'
+      WHEN RecapDeclined OR DailyRecapPhone IS NOT NULL THEN 'Self-service only'
+      ELSE 'Available' END AS state
+    FROM Users ORDER BY lower(username),uid`);
+  res.set('Cache-Control','no-store').json({rows,changed});
+}
+
 function mount(app){
   app.post('/api/recap/admin',requireAdmin,async(req,res)=>{
     try{
       const {action,date=parts().ymd}=req.body;
+      if(action==='subscriptions'||action==='subscribe')return await subscriptions(req,res);
       if(typeof date!=='string'||!/^\d{4}-\d\d-\d\d$/.test(date)||!Number.isFinite(Date.parse(date))||new Date(date).toISOString().slice(0,10)!==date)return res.status(400).json({error:'Invalid date'});
       if(!['preview','regenerate','test','send'].includes(action))return res.status(400).json({error:'Unknown action'});
       if(action==='send'&&(!enabled()||date!==parts().ymd||req.body.confirm!==true))return res.status(403).json({error:'Group delivery paused or date is not today'});
@@ -135,7 +169,7 @@ function mount(app){
   app.put('/api/recap',requireUser,async(req,res)=>{
     try{
       if(typeof req.body?.subscribe!=='boolean')return res.status(400).json({error:'Select a preference'});
-      const result=await db.query(`UPDATE Users SET DailyRecapPhone=CASE WHEN $2 THEN PhoneNumber::text ELSE NULL END
+      const result=await db.query(`UPDATE Users SET RecapDeclined=NOT $2, RecapConfirmedBy=$1, RecapConfirmedAt=NOW(), DailyRecapPhone=CASE WHEN $2 THEN PhoneNumber::text ELSE NULL END
         WHERE UID=$1 AND (NOT $2 OR (SmsOptIn AND PhoneNumber IS NOT NULL)) RETURNING UID`,[req.user.uid,req.body.subscribe]);
       if(!result.rowCount)return res.status(409).json({error:'Check your phone settings'});
       res.json({subscribed:req.body.subscribe});
