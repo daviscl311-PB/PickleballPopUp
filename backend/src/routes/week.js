@@ -18,7 +18,7 @@ admin.use(requireAdmin);
 admin.get("/", async (req, res) => { try { res.json(await av.getWeek(weekOf(req.query.weekStart))); } catch (e) { fail(res, e); } });
 
 admin.post("/message", async (req, res) => { try { res.json(await av.messageDay(weekOf(req.body.weekStart), Number(req.body.day), req.body.text)); } catch (e) { fail(res, e); } });
-admin.post("/nudge", async (req, res) => { try { res.json(await av.nudge(weekOf(req.body.weekStart), new Date(), { force: true })); } catch (e) { fail(res, e); } });
+admin.post("/nudge", async (req, res) => { try { res.json(await av.nudge(weekOf(req.body.weekStart), new Date(), { force: true, preview: req.body.preview })); } catch (e) { fail(res, e); } });
 admin.post("/summary", async (req, res) => { try { res.json(await require("../summary").sendSummary(weekOf(req.body.weekStart), new Date(), { force: true })); } catch (e) { fail(res, e); } });
 
 admin.post("/blast", async (req, res) => { try { res.json(await av.sendBlast(weekOf(req.body.weekStart))); } catch (e) { fail(res, e); } });

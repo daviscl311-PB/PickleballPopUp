@@ -80,11 +80,11 @@ router.get("/leaderboard", async (req, res) => {
       JOIN SubGamePlayers sgp ON Users.UID = sgp.uid
       JOIN SubGames sg ON sgp.SGID = sg.SGID
       JOIN Games g ON sg.GID = g.GID
-      WHERE g.Status = 'completed'
+      WHERE g.Status = 'completed' AND sg.Status = 'completed'
         AND ($2::date IS NULL OR ${day} >= $2::date)
         AND ($3::date IS NULL OR ${day} <= $3::date)
       GROUP BY Users.UID, Users.Username
-      HAVING COUNT(DISTINCT sgp.sgid) > 0
+      HAVING COUNT(DISTINCT sgp.sgid) >= 20
       ORDER BY wins DESC
     `, [venueTz(), from, to]);
     res.json(rows);
