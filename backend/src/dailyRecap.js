@@ -49,9 +49,122 @@ function highlights(stats,games,date){
   if(duo) awards.push(`Most doubles wins: ${duo.name} (${duo.w}-${duo.l})`);
   return {headline:`${best.player} leads at ${best.w}-${best.l} (${best.winPct}%). Games: ${games.length}. Players: ${stats.length}. Shutouts: ${games.filter(g=>!g.s1||!g.s2).length}.`,awards,roast:''};
 }
+// Daily BAR mirrors frontend/src/pages/overallBar.ts for server-rendered covers and texts.
+const sum = (xs)=>xs.reduce((a, b)=>a + b, 0);
+const avg = (xs)=>xs.length ? sum(xs) / xs.length : NaN;
+function valid(g) {
+    return g.leftside?.length === 2 && g.rightside?.length === 2 && new Set([
+        ...g.leftside,
+        ...g.rightside
+    ]).size === 4 && [
+        g.a,
+        g.b
+    ].every((x)=>Number.isInteger(x) && x >= 0) && g.a !== g.b;
+}
+function ranked(rows) {
+    rows.sort((a, b)=>b.score - a.score || a.name.localeCompare(b.name));
+    rows.forEach((r, i)=>{
+        r.rank = i && r.score === rows[i - 1].score ? rows[i - 1].rank : i + 1;
+    });
+    return rows;
+}
+const tenth = (v)=>Math.round(v * 10 + 1e-9) / 10;
+function dayBar(games, date) {
+    const field = new Map();
+    for (const g of games){
+        if (g.day !== date || !valid(g)) continue;
+        for (const [team, pf, pa] of [
+            [
+                g.leftside,
+                g.a,
+                g.b
+            ],
+            [
+                g.rightside,
+                g.b,
+                g.a
+            ]
+        ]){
+            for (const name of team){
+                const p = field.get(name) ?? {
+                    name,
+                    wins: 0,
+                    losses: 0,
+                    pf: 0,
+                    pa: 0,
+                    diff: 0,
+                    games: []
+                };
+                if (pf > pa) p.wins++;
+                else p.losses++;
+                p.pf += pf;
+                p.pa += pa;
+                p.diff += pf - pa;
+                p.games.push(g);
+                field.set(name, p);
+            }
+        }
+    }
+    const people = [
+        ...field.values()
+    ];
+    const strengths = new Map(people.map((p)=>{
+        const ranks = [
+            'wins',
+            'losses',
+            'diff'
+        ].map((k)=>100 * sum(people.filter((q)=>q !== p).map((q)=>p[k] === q[k] ? .5 : Number(k === 'losses' ? p[k] < q[k] : p[k] > q[k]))) / (people.length - 1));
+        return [
+            p.name,
+            avg([
+                ...ranks,
+                100 * p.wins / p.games.length,
+                100 * p.pf / (p.pf + p.pa)
+            ])
+        ];
+    }));
+    const rows = people.map((p)=>{
+        const breakdown = p.games.map((g)=>{
+            const left = g.leftside.includes(p.name);
+            const team = left ? g.leftside : g.rightside, opponents = left ? g.rightside : g.leftside;
+            const mate = team.find((n)=>n !== p.name);
+            const won = left ? g.a > g.b : g.b > g.a;
+            return {
+                g,
+                won,
+                mate,
+                opponents,
+                mateRating: strengths.get(mate),
+                credit: won ? avg(opponents.map((n)=>strengths.get(n))) : 0
+            };
+        });
+        const self = strengths.get(p.name), opp = avg(breakdown.map((b)=>b.credit)), partner = 100 - avg(breakdown.map((b)=>b.mateRating));
+        const raw = .3 * self + .6 * opp + .1 * partner;
+        return {
+            ...p,
+            date,
+            breakdown,
+            self,
+            opp,
+            partner,
+            raw,
+            score: tenth(raw),
+            rank: 0
+        };
+    });
+    return {
+        qualified: ranked(rows.filter((r)=>r.games.length >= 3)),
+        short: rows.filter((r)=>r.games.length < 3)
+    };
+}
+
 async function report(date){
   const {ids,games}=await finishedGames("(g.GameTime AT TIME ZONE 'UTC' AT TIME ZONE $1)::date = $2",[venueTz(),date]);
-  const stats=playerStats(games);
+  const ratings=dayBar(games.map(g=>({day:date,leftside:g.team1,rightside:g.team2,a:g.s1,b:g.s2})),date).qualified;
+  const stats=playerStats(games).map(p=>{
+    const row=ratings.find(r=>r.name===p.player);
+    return {...p,bar:row?.score??null,barRank:row?.rank??null};
+  });
   return {ids,games,view:{date,gameCount:games.length,stats,...highlights(stats,games,date)}};
 }
 
@@ -479,7 +592,7 @@ async function deliver(date,base,{ids,view},allowed,extras=[],reviewed=null){
       SELECT uid,username,phonenumber,smsoptin FROM Users JOIN claimed ON uid::text=PlayerId`,[date,id,reviewed?.find(u=>u.uid===id)?.version??null]);
     if(!user)continue;
     const link=new URL('/history?recap='+date,base);
-    const body=p?`BARn Boys: You went ${p.w}-${p.l} (${p.diff>0?'+':''}${p.diff}). Cover & stats: ${link} Reply STOP to opt out.`:
+    const body=p?`BARn Boys: ${p.w}-${p.l} (${p.diff>0?'+':''}${p.diff}). ${p.barRank?`BAR ${p.bar.toFixed(1)} #${p.barRank}`:"BAR unranked (3 games min)"}. Recap: ${link} Reply STOP to opt out.`:
       `BARn Boys: ${date} recap, cover & stats: ${link} Reply STOP to opt out.`;
     const status=await sendSmsToUser(user,body,{kind:'daily_recap',mediaUrl});
     if(status==='sent')sent++;

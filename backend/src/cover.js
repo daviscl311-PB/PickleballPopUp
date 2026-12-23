@@ -66,7 +66,7 @@ async function render(view,generate=false){
   }
   if(!image)image=await sharp(path.join(__dirname,'plates.png')).extract({left:4+768*(which%2),top:4+512*Math.floor(which/2),width:760,height:504}).resize(1056,704).png().toBuffer();
   const day=new Date(view.date+'T12:00:00Z').toLocaleDateString('en-US',{weekday:'long',month:'long',day:'numeric',year:'numeric',timeZone:'UTC'});
-  const rows=Math.ceil(view.stats.length/3),height=1200+rows*66;
+  const rows=Math.ceil(view.stats.length/3),height=1220+rows*94;
   let svg='<svg xmlns="http://www.w3.org/2000/svg" width="1080" height="'+height+'"><rect width="100%" height="100%" fill="'+paper+'"/>';
   const bar=(y,c=ink)=>'<rect x="12" y="'+y+'" width="1056" height="5" fill="'+c+'"/>';
   svg+=print('The BARn Burner',title,540,84,1030,142)+bar(165,red)+bar(175);
@@ -76,7 +76,9 @@ async function render(view,generate=false){
   svg+='<rect x="12" y="1207" width="1056" height="'+(height-1218)+'" fill="'+green+'"/>';
   for(let i=0;i<view.stats.length;i++){
     const p=view.stats[i],n=Math.min(3,view.stats.length-3*Math.floor(i/3));
-    svg+=print(name(p).toUpperCase()+'  '+record(p),bold,540+(i%3-(n-1)/2)*348,1230+Math.floor(i/3)*66,320,40,paper);
+    svg+=print(name(p).toUpperCase()+'  '+record(p),bold,540+(i%3-(n-1)/2)*348,1237+Math.floor(i/3)*94,320,36,paper);
+    const rating=p.barRank?'BAR '+p.bar.toFixed(1)+'  #'+p.barRank:'BAR unranked';
+    svg+=print(rating,copy,540+(i%3-(n-1)/2)*348,1277+Math.floor(i/3)*94,320,26,paper);
   }
   const composite=await sharp(Buffer.from(svg+'</svg>')).composite([{input:image,left:12,top:384}]).png().toBuffer();
   for(const q of [87,78,64,48]){
