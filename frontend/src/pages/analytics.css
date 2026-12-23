@@ -94,3 +94,5 @@ details.pa-box p{font-size:14px;margin:10px 0}
 .pa .pa-gridscroll th:first-child{min-width:72px}
 @media(max-width:850px){#pa-map{scroll-margin-top:172px}}
 @media(min-width:851px) and (max-width:980px){.pa-tabs button{font-size:12px}}
+
+.pa .pa-box [role="group"] > .pa-line + .pa-line { margin-top: 0; }
