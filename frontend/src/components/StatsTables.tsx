@@ -57,9 +57,10 @@ export function GameResultsTable({ games, onEdit }: { games: ReportGame[]; onEdi
 }
 
 const meanings={
-  Player:'The player whose results appear in this row. Players are listed by win percentage.',
+  Player:'The player whose results appear in this row.',
   'W-L':'Games won and lost during the selected period. For example, 6–3 means six wins and three losses.',
   'Win%':'Wins divided by games played, rounded to the nearest whole percent.',
+  Rank:'Daily BAR rank. Tied scores share a rank. Three completed doubles games are required.',
   BAR:'Average daily BARn Adjusted Rating. Each day with 3 or more completed doubles games counts equally. Daily BAR is 30% personal strength, 60% opponent credit and 10% partner adjustment. A dash means no qualifying day. Other columns include all recorded results.',
   PF:'Points for. Total points scored by the player’s teams across all games.',
   AvgF:'Average points scored by the player’s team per game. Divide PF by games played.',
@@ -73,7 +74,7 @@ const meanings={
   Close:'Wins and losses in games decided by three points or fewer.'
 }
 type Column=keyof typeof meanings
-export function PlayerStatsTable({ rows, combined = false, highlight, period }: { rows: PlayerStatRow[]; combined?: boolean; highlight?: string | null; period?:{from:string;to:string} }) {
+export function PlayerStatsTable({ rows, combined = false, highlight, period }: { rows: (PlayerStatRow & {bar?:number|null;barRank?:number|null})[]; combined?: boolean; highlight?: string | null; period?:{from:string;to:string} }) {
   const {username}=useAuth()
   const showBar=!!period&&!!username
   const {data,loading,error,refetch}=useApi<{games:Game[]}>(showBar?'/api/games/analytics':'')
@@ -83,31 +84,50 @@ export function PlayerStatsTable({ rows, combined = false, highlight, period }: 
   },[data,period?.from,period?.to,showBar])
   const [active,setActive]=useState<Column|null>(null)
   const helpId=useId()
-  const columns=(Object.keys(meanings) as Column[]).filter(k=>(showBar||k!=='BAR')&&(combined||!['AvgF','AvgA'].includes(k)))
+  const recap=combined&&!period
+  const [sort,setSort]=useState<{key:Column;asc:boolean}|null>(null)
+  const ordered=recap?[...rows].sort((a,b)=>(a.barRank??Infinity)-(b.barRank??Infinity)):rows
+  const values=(r:typeof rows[number])=>({
+    Player:r.player,'W-L':r.w,'Win%':r.winPct,BAR:ratings.get(r.player),Rank:r.barRank,
+    PF:r.pf,AvgF:r.avgF,PA:r.pa,AvgA:r.avgA,'+/-':r.diff,'Srv%':r.srvPct,'Rcv%':r.rcvPct,
+    Streak:(r.streak.startsWith('L')?-1:1)*Number(r.streak.slice(1)),AvgMgn:r.avgMgn,Close:r.closeW
+  })
+  const sorted=sort&&period?[...rows].sort((a,b)=>{
+    const k=sort.key,x=values(a)[k],y=values(b)[k]
+    if(x==null||y==null)return Number(x==null)-Number(y==null)
+    const cmp=typeof x==='string'?x.localeCompare(String(y)):x-Number(y)
+    const tie=k==='W-L'?b.l-a.l:k==='Close'?b.closeL-a.closeL:0
+    return (cmp||tie)*(sort.asc?1:-1)
+  }):ordered
+  const columns=(Object.keys(meanings) as Column[]).filter(k=>(recap||k!=='Rank')&&(showBar||recap||k!=='BAR')&&(combined||!['AvgF','AvgA'].includes(k)))
   return <>
     <div className="no-print" style={{maxWidth:740,margin:'10px auto',fontSize:14,lineHeight:1.5}}>
       {showBar&&error&&<button type="button" className="btn btn-secondary" onClick={refetch}>Retry loading BAR</button>}
       <div id={helpId} aria-live="polite" style={{padding:'8px 12px',borderRadius:8,background:'#eff6f4',color:'#173c39'}}>
-        {active?<><b>{active}</b> — {meanings[active]} <button type="button" onClick={()=>setActive(null)} style={{textDecoration:'underline',cursor:'pointer',color:'inherit',background:'transparent',border:0,padding:6}}>Close explanation</button></>:'Tap a column heading to see what it means.'}
+        {active?<><b>{active}</b> — {recap&&active==='BAR'?'Daily BARn Adjusted Rating. A dash means fewer than three completed doubles games.':meanings[active]} <button type="button" onClick={()=>setActive(null)} style={{textDecoration:'underline',cursor:'pointer',color:'inherit',background:'transparent',border:0,padding:6}}>Close explanation</button></>:period?'Tap a heading to sort and see its meaning. Tap again to reverse. Records sort by wins, then fewer losses.':'Tap a column heading to see what it means.'}
       </div>
     </div>
     <div className="report-scroll">
       <table className="report-table report-stats">
         <thead>
           <tr>
-            {columns.map(k=><th scope="col" key={k} style={{padding:'0 4px',background:active===k?'#086456':undefined}}>
+            {columns.map(k=><th scope="col" key={k} aria-sort={sort?.key===k?(sort.asc?'ascending':'descending'):undefined} style={{padding:'0 4px',background:active===k?'#086456':undefined}}>
               <button type="button" aria-controls={helpId} aria-expanded={active===k}
-                onClick={()=>setActive(active===k?null:k)}
-                style={{minWidth:32,minHeight:42,font:'inherit',color:'inherit',border:0,padding:0,background:'transparent',cursor:'pointer',textDecoration:'underline dotted',textUnderlineOffset:4}}>{k}</button>
+                onClick={()=>{
+                  setActive(!period&&active===k?null:k)
+                  if(period)setSort({key:k,asc:sort?.key===k?!sort.asc:k==='Player'})
+                }}
+                style={{minWidth:32,minHeight:42,font:'inherit',color:'inherit',border:0,padding:0,background:'transparent',cursor:'pointer',textDecoration:'underline dotted',textUnderlineOffset:4}}>{k}{sort?.key===k?(sort.asc?' ↑':' ↓'):''}</button>
             </th>)}
           </tr>
         </thead>
         <tbody>
-          {rows.map(r => (
+          {sorted.map(r => (
             <tr key={r.player} className={r.player === highlight ? 'row-me' : undefined}>
               <th scope="row">{displayName(r.player)}</th>
               <td>{r.w}-{r.l}</td>
               <td>{r.winPct}%</td>
+              {recap&&<><td>{r.barRank?'#'+r.barRank:'—'}</td><td><b>{r.bar?.toFixed(1)??'—'}</b></td></>}
               {showBar&&<td style={{fontWeight:700}}>{loading?'…':error?'N/A':ratings.get(r.player)?.toFixed(1)??'—'}</td>}
               <td>{r.pf}</td>{combined && <td>{r.avgF.toFixed(1)}</td>}
               <td>{r.pa}</td>{combined && <td>{r.avgA.toFixed(1)}</td>}
