@@ -1,5 +1,6 @@
+import BprPanel from './BprPanel'
 import {useState} from 'react'
-import {dailyRank,dailyPairs,type Score} from './dailyPairs'
+import {dailyPairs,type Score} from './dailyPairs'
 import {useApi} from '../hooks/useApi'
 import type {Game} from './analytics'
 
@@ -8,7 +9,7 @@ export function DaySummary({date}:{date:string}){
   if(error)return <button className="btn btn-secondary" onClick={refetch}>Retry daily matchups</button>
   if(!data)return <small>Loading matchups…</small>
   const games=data.games.filter(g=>g.day===date).map(g=>({team1:g.leftside,team2:g.rightside,s1:g.a,s2:g.b,n:g.n,session:g.gid}))
-  return <DailyMatchups key={date} games={games}/>
+  return <><BprPanel games={data.games} date={date}/><DailyMatchups key={date} games={games}/></>
 }
 
 export default function DailyMatchups({games}:{games:Score[]}){
@@ -19,7 +20,7 @@ export default function DailyMatchups({games}:{games:Score[]}){
   if(!all.count)return <p>No completed doubles games with four distinct players and a deciding score.</p>
   const multiple=new Set(games.map(g=>g.session)).size>1
   return <>
-  <Rankings games={games} multiple={multiple}/>
+
   <section aria-label="Daily matchups" style={{minWidth:0,overflowWrap:'anywhere'}}>
     <div style={{display:'flex',alignItems:'center',justifyContent:'space-between',gap:10,flexWrap:'wrap',margin:'18px 0 8px'}}>
       <h2 className="report-heading" style={{margin:0}}>Daily matchups</h2>
@@ -71,30 +72,3 @@ export default function DailyMatchups({games}:{games:Score[]}){
   </section></>
 }
 
-function Rankings({games,multiple}:{games:Score[];multiple:boolean}){
-  const rows=dailyRank(games)
-  const grid={display:'grid',gridTemplateColumns:'2.2rem minmax(0,1fr) 3.6rem 4rem',alignItems:'center',padding:'10px 6px',gap:4}
-  return <section aria-label="Daily rank" style={{fontSize:14,marginTop:20,fontVariantNumeric:'tabular-nums'}}>
-    <h2 className="report-heading">Daily rank · Quality of wins</h2>
-    <p style={{lineHeight:1.5,marginBottom:10}}>Beating opponents who won more of their other games earns more points. Tap a player to see each win.</p>
-    <div style={{...grid,background:'var(--green-light)',color:'var(--green-dark)',fontWeight:700}}>
-      <span>#</span><span>Player</span><span>W–L</span><span style={{textAlign:'right'}}>Score</span>
-    </div>
-    {rows.map(r=><details key={r.name} style={{borderBottom:'1px solid var(--line)'}}>
-      <summary style={{...grid,cursor:'pointer',minHeight:44,overflowWrap:'anywhere'}}>
-        <b>{r.rank}</b><b>› {r.name}</b><span>{r.wins.length}–{r.played-r.wins.length}</span>
-        <strong style={{textAlign:'right',color:'var(--green-dark)'}}>{r.score.toFixed(1)}</strong>
-      </summary>
-      <div style={{padding:'4px 8px 12px',fontSize:13,lineHeight:1.7}}>
-        {r.wins.map(({game:g,opponents,quality},i)=><div key={i}>
-          {multiple&&'Session '+g.session+' · '}Game {g.n} · Beat {opponents.join(' & ')} · <b>{quality.toFixed(1)} pts</b>
-        </div>)}
-        <strong>{r.wins.reduce((sum,w)=>sum+w.quality,0).toFixed(1)} points ÷ {r.played} games = {r.score.toFixed(1)}</strong>
-      </div>
-    </details>)}
-    <details><summary style={{cursor:'pointer',padding:'14px 0',fontWeight:600}}>How daily rank works</summary>
-      <p style={{lineHeight:1.55}}>For each win, we leave that game out of both opponents’ records and add one win and one loss to each to soften small samples. The average of their two win percentages is the points earned. Losses earn zero. We divide total points by all games played and share ranks tied to one decimal place.</p>
-      <p style={{lineHeight:1.55,marginTop:8}}>Only completed doubles games shown in this report count. Rankings update as results change. A short session gives a limited picture of skill.</p>
-    </details>
-  </section>
-}

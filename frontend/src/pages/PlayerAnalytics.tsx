@@ -1,3 +1,4 @@
+import {performance,carryWinners} from './bpr'
 import {useEffect,useMemo,useRef,useState} from 'react'
 import {Link} from 'react-router-dom'
 import {ChevronRight, X, SlidersHorizontal} from 'lucide-react'
@@ -171,6 +172,7 @@ function Awards({rankings,pairs,vs,limits,open,person}:{rankings:RecordRow[];pai
   const trends=rankings.filter(r=>r.n>=limits.trend)
   const chem=pairs.filter(x=>x.n>=limits.chem)
   const rivals=vs.filter(x=>x.n>=limits.match)
+  const carries=carryWinners(performance(rankings),limits.player)
   const endurance=trends.filter(r=>phases(r.xs).first.length>=6)
   const projected=(r:RecordRow)=>r.record+' ('+percent(r.win)+') vs. '+percent(r.expected)+' expected'
   const replacement=(r:RecordRow)=>r.record+' ('+percent(r.win)+') vs. '+percent(100*r.xs.reduce((a,x)=>a+x.expectedMate,0)/r.n)+' projected with a 1500-rated substitute'
@@ -225,6 +227,10 @@ function Awards({rankings,pairs,vs,limits,open,person}:{rankings:RecordRow[];pai
       <small>Points above or below expected win rate against each opponent.</small>
     </section>
     <section className="pa-box"><h2>Individual awards</h2>
+      <div><b>The Carry</b> - Biggest win rate gain over an average player with the same partners and opponents across the selected dates. Minimum {limits.player} games.
+        {!carries.length&&<small>No qualifying gain yet</small>}
+        {carries.map(r=><Line key={r.name} title={r.name} detail={percent(100*r.win)+' won vs. '+percent(100*r.expected)+' expected'} score={'+'+r.carry+' pts'} xs={r.xs} open={open}/>)}
+      </div>
       {award('Ice in the Veins',qualified.map(r=>({name:r.name,...stats(r.xs.filter(close))})).filter(r=>r.n>=limits.match),r=>r.win,percent)}
       {award('Pickle Merchant',qualified.filter(r=>r.shut),r=>r.shut,n=>n+(n===1?' shutout':' shutouts'))}
       {award('Most Pickled',qualified.filter(r=>r.pickled).map(r=>({...r,xs:r.xs.filter(x=>x.pf===0&&x.pa>0)})),r=>r.pickled,n=>n+(n===1?' shutout loss':' shutout losses'))}

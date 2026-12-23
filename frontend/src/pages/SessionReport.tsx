@@ -1,3 +1,4 @@
+import {SessionBpr} from './BprPanel'
 import DailyMatchups from './DailyMatchups';
 import { useState } from 'react';
 import { useParams, Link } from 'react-router-dom';
@@ -47,6 +48,7 @@ export default function SessionReport() {
               />
               <h2 className="report-heading">Player Stats</h2>
               <PlayerStatsTable rows={data.stats} highlight={username} />
+              {username?<SessionBpr key={JSON.stringify(data.games)} id={data.gid}/>:<Link to="/login">Sign in for daily BPR</Link>}
               <DailyMatchups key={data.gid} games={data.games} />
             </>
           )}
