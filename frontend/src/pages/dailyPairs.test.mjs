@@ -37,3 +37,16 @@ test('complete matchup records include nonleaders and reverse opponent results',
    assert.equal(row.against.wins+reverse.against.wins,row.against.games.length)
  }
 })
+
+import {dailyRank} from './dailyPairs.ts'
+test('daily rank credits both opponents and divides by all games played',()=>{
+ const rows=dailyRank(scores)
+ assert.deepEqual(rows.map(r=>[r.name,r.score]),[['C',31.7],['H',29],['S',27.3],['D',26.4],['N',21.9],['B',0]])
+ assert.equal(rows[1].wins[0].quality,36.25)
+ assert.deepEqual(dailyRank([...scores].reverse()).map(r=>r.score),rows.map(r=>r.score))
+})
+test('single game has neutral strength and shared ranks, ignoring bad results',()=>{
+ const g=scores[0]
+ assert.deepEqual(dailyRank([g,{...g,s1:9},{...g,team1:null}]).map(r=>[r.rank,r.score]),[[1,50],[1,50],[3,0],[3,0]])
+ assert.deepEqual(dailyRank([]),[])
+})

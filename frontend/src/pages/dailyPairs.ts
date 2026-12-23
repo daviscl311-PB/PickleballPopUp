@@ -14,8 +14,7 @@ export function dailyPairs(scores:Score[],player=''){
   }
   for(const g of scores){
     const {team1:l,team2:r,s1,s2}=g
-    if(l?.length!==2||r?.length!==2||new Set([...l,...r]).size!==4||
-      ![s1,s2].every(s=>Number.isInteger(s)&&s>=0)||s1===s2)continue
+    if(!complete(g)||!l||!r)continue
     for(const name of [...l,...r])names.add(name)
     if(player&&!l.includes(player)&&!r.includes(player))continue
     count++
@@ -51,4 +50,39 @@ export function dailyPairs(scores:Score[],player=''){
     {label:'Most frequent partners',rows:leaders(withTeam),team:true,wins:false},
     {label:'Most wins together',rows:leaders(withTeam,true),team:true,wins:true}
   ]}
+}
+
+
+function complete(g:Score):g is Score & {team1:string[];team2:string[]} {
+  const {team1:l,team2:r,s1,s2}=g
+  return l?.length===2&&r?.length===2&&new Set([...l,...r]).size===4&&
+    [s1,s2].every(s=>Number.isInteger(s)&&s>=0)&&s1!==s2
+}
+
+export function dailyRank(scores:Score[]){
+  const games=scores.filter(complete)
+  type Win={game:Score;opponents:string[];quality:number}
+  const players=new Map<string,{name:string;played:number;wins:Win[]}>()
+  for(const game of games){
+    const [won,lost]=game.s1>game.s2?[game.team1,game.team2]:[game.team2,game.team1]
+    for(const name of [...won,...lost]){
+      const row=players.get(name)??{name,played:0,wins:[] as Win[]}
+      row.played++
+      if(won.includes(name))row.wins.push({game,opponents:lost,quality:0})
+      players.set(name,row)
+    }
+  }
+  const rows=[...players.values()].map(row=>{
+    for(const win of row.wins){
+      // Remove this loss, then add one neutral win and loss to the remaining games.
+      win.quality=win.opponents.reduce((sum,name)=>{
+        const opp=players.get(name)!
+        return sum+50*(opp.wins.length+1)/(opp.played+1)
+      },0)
+    }
+    const total=row.wins.reduce((sum,w)=>sum+w.quality,0)
+    return {...row,score:Math.round(10*total/row.played)/10,rank:0}
+  }).sort((a,b)=>b.score-a.score||a.name.localeCompare(b.name))
+  rows.forEach((r,i)=>{r.rank=i&&r.score===rows[i-1].score?rows[i-1].rank:i+1})
+  return rows
 }
