@@ -69,7 +69,8 @@ export default function Results() {
           <div className="report-page">
             <h1 className="report-title">{month ? `${month} — ` : ''}Combined Summary</h1>
             <div className="report-subtitle">All Sessions ({shortDate(first!.gametime)} – {shortDate(last!.gametime)})</div>
-            <PlayerStatsTable rows={data.stats} combined highlight={username} />
+            {!username&&<Link className="no-print" to="/login?next=%2Fhistory">Sign in to see BAR ratings</Link>}
+            <PlayerStatsTable rows={data.stats} combined highlight={username} period={{from:data.from,to:data.to}} />
           </div>
 
           <h2 className="report-heading no-print" style={{ marginTop: 32 }}>Sessions</h2>
