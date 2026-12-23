@@ -24,3 +24,16 @@ test('daily leaders include both directions of a split series',()=>{
  assert.deepEqual(s[1].rows.map(p=>p.a+p.b),['CS','DN','HB','ND'])
  assert.deepEqual(s[3].rows.map(p=>[p.a,p.b,p.wins]),[['C','D',3]])
 })
+test('complete matchup records include nonleaders and reverse opponent results',()=>{
+ const all=dailyPairs(scores)
+ const total=kind=>all.records.reduce((sum,r)=>sum+(r[kind]?.games.length||0),0)
+ assert.equal(total('together'),24)
+ assert.equal(total('against'),48)
+ const cliff=dailyPairs(scores,'C').records
+ assert.equal(cliff.length,5)
+ for(const row of cliff){
+   const reverse=dailyPairs(scores,row.b).records.find(r=>r.b==='C')
+   assert.equal(row.together?.wins,reverse.together?.wins)
+   assert.equal(row.against.wins+reverse.against.wins,row.against.games.length)
+ }
+})

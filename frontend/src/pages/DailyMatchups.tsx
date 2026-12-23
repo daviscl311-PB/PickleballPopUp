@@ -15,7 +15,7 @@ export default function DailyMatchups({games}:{games:Score[]}){
   const [selected,select]=useState('')
   const all=dailyPairs(games)
   const player=all.names.includes(selected)?selected:''
-  const {count,sections}=player?dailyPairs(games,player):all
+  const {count,sections,records}=player?dailyPairs(games,player):all
   if(!all.count)return <p>No completed doubles games with four distinct players and a deciding score.</p>
   const multiple=new Set(games.map(g=>g.session)).size>1
   return <section aria-label="Daily matchups" style={{minWidth:0,overflowWrap:'anywhere'}}>
@@ -28,6 +28,25 @@ export default function DailyMatchups({games}:{games:Score[]}){
     </div>
     <small>{player&&player+' · '}{count} doubles {count===1?'game':'games'} · Tap a matchup for scores. Records are for the first player or the pair.
       {all.count<games.length&&' Excluded '+(games.length-all.count)+' incomplete, tied or invalid results.'}</small>
+    <div key={'records-'+player} style={{marginTop:14,fontSize:14}}>
+      <div style={{display:'grid',gridTemplateColumns:'1.2fr 1fr 1fr',padding:'10px 4px',background:'var(--green-light)',color:'var(--green-dark)',alignItems:'center',textAlign:'center'}}>
+        <b style={{textAlign:'left'}}>{player||'Players'}</b>
+        <b>Together<br/><small>Games · W–L</small></b>
+        <b>Against<br/><small>Games · W–L</small></b>
+      </div>
+      {records.map(({a,b,together,against})=><details key={JSON.stringify([a,b])} style={{borderBottom:'1px solid var(--line)'}}>
+        <summary style={{cursor:'pointer',display:'grid',alignItems:'center',gridTemplateColumns:'1.2fr 1fr 1fr',padding:'10px 4px',minHeight:46}}>
+          <b>› {player?b:a+' / '+b}</b>
+          {[together,against].map((r,i)=><span key={i} style={{textAlign:'center'}}>
+            {r?<><b>{r.games.length}</b> · {r.wins}–{r.games.length-r.wins}</>:'0 · —'}
+          </span>)}
+        </summary>
+        {[together,against].map((r,i)=>r&&<div key={i} style={{padding:'4px 8px 10px',fontSize:13,lineHeight:1.7}}>
+          <strong>{a}{i?' vs. ':' & '}{b}</strong>
+          {r.games.map((g,j)=><div key={j}>{multiple&&'Session '+g.session+' · '}Game {g.n} · {g.team1?.join(' & ')} <b>{g.s1}–{g.s2}</b> {g.team2?.join(' & ')}</div>)}
+        </div>)}
+      </details>)}
+    </div>
     <div key={player} style={{display:'grid',gridTemplateColumns:'repeat(auto-fit,minmax(min(100%,310px),1fr))',gap:12,marginTop:12}}>
       {sections.map(s=><article key={s.label} style={{border:'1px solid var(--line)',borderRadius:12,padding:12,breakInside:'avoid'}}>
         <strong style={{fontSize:15}}>{s.label}</strong>

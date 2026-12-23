@@ -34,7 +34,18 @@ export function dailyPairs(scores:Score[],player=''){
     return rows.filter(p=>best>0&&value(p)===best).sort((x,y)=>x.a.localeCompare(y.a)||x.b.localeCompare(y.b))
   }
   const vs=[...opponents.values()],withTeam=[...partners.values()]
-  return {names:[...names].sort(),count,sections:[
+  const pairs=new Map<string,{a:string;b:string;together?:Pair;against?:Pair}>()
+  for(const [kind,rows] of [['together',withTeam],['against',vs]] as const){
+    for(const row of rows){
+      const {a,b}=row
+      if(!player&&a>b)continue
+      const key=JSON.stringify([a,b])
+      if(!pairs.has(key))pairs.set(key,{a,b})
+      pairs.get(key)![kind]=row
+    }
+  }
+  const records=[...pairs.values()].sort((x,y)=>x.a.localeCompare(y.a)||x.b.localeCompare(y.b))
+  return {names:[...names].sort(),count,records,sections:[
     {label:'Most frequent opponents',rows:leaders(vs.filter(p=>player||p.a<p.b)),team:false,wins:false},
     {label:'Most wins against one opponent',rows:leaders(vs,true),team:false,wins:true},
     {label:'Most frequent partners',rows:leaders(withTeam),team:true,wins:false},
