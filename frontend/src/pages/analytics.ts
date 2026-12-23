@@ -73,3 +73,8 @@ export function shift(day:string,n:number){
 export function rankAward<T extends {name:string;n:number}>(rows:T[],score:(row:T)=>number,low=false){
   return rows.slice().sort((a,b)=>(low?1:-1)*(score(a)-score(b))||b.n-a.n||a.name.localeCompare(b.name))
 }
+
+export function awardWinners<T extends {name:string;n:number}>(rows:T[],score:(row:T)=>number,low=false){
+  const sorted=rankAward(rows,score,low)
+  return sorted.filter(row=>Math.abs(score(row)-score(sorted[0]))<1e-8)
+}

@@ -3,7 +3,7 @@ import {Link} from 'react-router-dom'
 import {ChevronRight, X, SlidersHorizontal} from 'lucide-react'
 import {useAuth} from '../context/AuthContext'
 import {useApi} from '../hooks/useApi'
-import {rankAward,close,group,pct,percent,phases,rate,shift,signed,splits,stats,valid,type Entry,type Game,type RecordRow} from './analytics'
+import {awardWinners,close,group,pct,percent,phases,rate,shift,signed,splits,stats,valid,type Entry,type Game,type RecordRow} from './analytics'
 import './analytics.css'
 
 const tabs=['Profile','Partners','Opponents','Compare','Trends','Awards']
@@ -196,16 +196,17 @@ function Awards({rankings,pairs,vs,limits,open,person}:{rankings:RecordRow[];pai
     'Out of Gas':['Biggest win rate drop from the first 3 games to the last 3',split]
   }
   function award(title:string,rows:RecordRow[],score:(r:RecordRow)=>number,format:(n:number)=>string,low=false){
-    const sorted=rankAward(rows,score,low)
-    const top=sorted[0]
+    const winners=awardWinners(rows,score,low)
     const [meaning,why]=descriptions[title]
     const label=<span><b>{title}</b> - {meaning}</span>
-    if(!top)return <div className="pa-line"><span>{label}<small>No qualifying result yet</small></span></div>
-    const tie=sorted.filter(r=>Math.abs(score(r)-score(top))<1e-8).length
-    return <button className="pa-line" onClick={()=>open(top.name,top.xs)}>
-      <span>{label}<small><b>{top.name} · {format(score(top))}</b>{tie>1?' · '+tie+' tied':''}</small><small>{why(top)}</small></span>
-      <ChevronRight size={16} style={{flexShrink:0}}/>
-    </button>
+    if(!winners.length)return <div className="pa-line"><span>{label}<small>No qualifying result yet</small></span></div>
+    return <div role="group" aria-label={title}>
+      {label}{winners.length>1&&<small>{winners.length}-way tie</small>}
+      {winners.map(row=><button key={row.name} className="pa-line" onClick={()=>open(row.name,row.xs)}>
+        <span><b>{row.name} · {format(score(row))}</b><small>{why(row)}</small></span>
+        <ChevronRight size={16} style={{flexShrink:0}}/>
+      </button>)}
+    </div>
   }
   const pts=(n:number)=>signed(n)+' pts'
   const lift=qualified.filter(r=>r.n>=limits.chem)
@@ -231,7 +232,7 @@ function Awards({rankings,pairs,vs,limits,open,person}:{rankings:RecordRow[];pai
       {award('The Recession',trends.filter(r=>r.gain<0),r=>r.gain,signed,true)}
       {award('Energizer Bunny',endurance.filter(r=>phases(r.xs).delta>0),r=>phases(r.xs).delta,pts)}
       {award('Out of Gas',endurance.filter(r=>phases(r.xs).delta<0),r=>phases(r.xs).delta,pts,true)}
-      <small>Rating changes use the selected dates. Endurance compares early and late win rates over at least two qualifying sessions. Ties favor more games, then alphabetical order.</small>
+      <small>Rating changes use the selected dates. Endurance compares early and late win rates over at least two qualifying sessions. Tied winners share the award. Tap a name for game history.</small>
     </section>
   </>
 }

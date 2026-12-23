@@ -42,3 +42,13 @@ test('Most Pickled counts only losses at zero for both teammates on either side'
   for(const name of ['A','B'])assert.equal(stats(h.get(name)).pickled,2)
   for(const name of ['C','D'])assert.equal(stats(h.get(name)).pickled,1)
 })
+
+import {awardWinners} from './analytics.ts'
+test('all tied winners share an award regardless of games played',()=>{
+  const rows=[1,1,1,1,0,0].map((value,i)=>({name:String(i),n:20+i,value}))
+  const score=r=>r.value
+  assert.deepEqual(awardWinners(rows,score).map(r=>r.name),['3','2','1','0'])
+  assert.deepEqual(awardWinners(rows,score,true).map(r=>r.name),['5','4'])
+  assert.deepEqual(awardWinners([],score),[])
+  assert.deepEqual(awardWinners(rows,r=>r.n),[rows[5]])
+})
