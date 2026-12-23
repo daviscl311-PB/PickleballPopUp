@@ -191,6 +191,7 @@ async function init(){
       expires TIMESTAMPTZ NOT NULL DEFAULT NOW()+INTERVAL '7 days');
     CREATE TABLE IF NOT EXISTS RecapBuild(day DATE PRIMARY KEY,stage TEXT NOT NULL DEFAULT 'queued',
       started TIMESTAMPTZ NOT NULL DEFAULT now(),attempts INTEGER NOT NULL DEFAULT 0,revision INTEGER NOT NULL DEFAULT 1);
+    ALTER TABLE RecapBuild ADD COLUMN IF NOT EXISTS failure TEXT;
     CREATE TABLE IF NOT EXISTS RecapReview(day DATE PRIMARY KEY,scores TEXT NOT NULL,copy JSONB NOT NULL,
       state TEXT NOT NULL DEFAULT 'draft',version INTEGER NOT NULL DEFAULT 1,picture BYTEA);
     ALTER TABLE RecapReview ADD COLUMN IF NOT EXISTS sendAt TIMESTAMPTZ,
@@ -213,12 +214,26 @@ async function init(){
 const {createHash}=require('node:crypto');
 const digest=value=>createHash('sha256').update(JSON.stringify(value)).digest('hex');
 const writerReady=()=>!!process.env.OPENAI_API_KEY&&process.env.RECAP_AI_WRITING==='1';
+function writerFailure(e){
+  if(/^Writer [0-9]{3} [a-z_ ]+$|^Invalid writing (headline|sub|quip|summary|roast|scene)$/.test(e.message))return e.message;
+  if(e.name==='TimeoutError')return 'Writing timed out';
+  if(e.name==='SyntaxError'||e.message==='Incomplete writing')return 'Incomplete writing';
+  if(e.message==='fetch failed')return 'Writer connection failed';
+  return 'Draft processing failed';
+}
+function fitWriting(text,n){
+  const clean=text.trim();
+  if(clean.length<=n)return clean;
+  const prefix=clean.slice(0,n-1).replace(/\s+\S*$/,'').trimEnd();
+  const sentence=prefix.match(/^([\s\S]*[.!?])(?:\s|$)/);
+  return sentence?.[1]||prefix.replace(/[\ud800-\udbff]$/,'')+'…';
+}
 async function writeDay(view,notes='',target='',tone='friendly',previous=''){
   const keys=['headline','sub','quip','summary','roast','scene'];
   const response=await fetch('https://api.openai.com/v1/responses',{
-    method:'POST',signal:AbortSignal.timeout(30000),
+    method:'POST',signal:AbortSignal.timeout(55000),
     headers:{Authorization:'Bearer '+process.env.OPENAI_API_KEY,'Content-Type':'application/json'},
-    body:JSON.stringify({model:process.env.RECAP_MODEL||'gpt-5.4-mini',store:false,max_output_tokens:1100,
+    body:JSON.stringify({model:process.env.RECAP_MODEL||'gpt-5.4-mini',store:false,max_output_tokens:2600,
       text:{format:{type:'json_schema',name:'recap',strict:true,schema:{
         type:'object',additionalProperties:false,required:keys,properties:Object.fromEntries(keys.map(k=>[k,{type:'string'}]))
       }}},
@@ -231,11 +246,12 @@ async function writeDay(view,notes='',target='',tone='friendly',previous=''){
     throw Error('Writer '+response.status+' '+hint);
   }
   const result=await response.json();
+  if(result.status==='incomplete')throw Error('Incomplete writing');
   const raw=JSON.parse(result.output?.flatMap(x=>x.content||[]).find(x=>x.type==='output_text')?.text||'{}');
   const out={};
   for(const [key,n] of Object.entries({headline:65,sub:110,quip:110,summary:850,roast:600,scene:350})){
-    if(typeof raw[key]!=='string'||!raw[key].trim()||raw[key].length>n)throw Error('Invalid writing '+key);
-    out[key]=raw[key].trim();
+    if(typeof raw[key]!=='string'||!raw[key].trim())throw Error('Invalid writing '+key);
+    out[key]=fitWriting(raw[key],n);
   }
   return out;
 }
@@ -294,9 +310,18 @@ async function desk(req,res,date,action){
   if(r.state==='scheduled'&&!['preview','cancel'].includes(action))return stale();
   if(action==='cancel'&&r.state!=='scheduled')return stale();
   if(action!=='preview' && (req.body.version!==version()||(r.state==='approved'&&!['mockup','write','illustrate','additional'].includes(action))||(r.state==='skipped'?! (action==='restore'):action==='restore')))return stale();
-  const {rows:[job]}=await db.query('SELECT stage FROM RecapBuild WHERE day=$1',[date]);
+  const {rows:[job]}=await db.query('SELECT stage,failure FROM RecapBuild WHERE day=$1',[date]);
   let building=r.state==='draft'&&(!!r.artstarted||['queued','working'].includes(job?.stage));
   if(building&&action!=='preview')return stale();
+  if(action==='retryWriting'){
+    if(!writerReady()||step!==1||r.state!=='draft'||r.copy.manual||job?.stage!=='failed')return stale();
+    const queued=await db.query(`UPDATE RecapBuild SET stage='queued',attempts=0,revision=revision+1,started=now(),failure=NULL
+      WHERE day=$1 AND stage='failed' AND EXISTS(SELECT 1 FROM RecapReview WHERE day=$1 AND version=$2 AND state='draft' AND scores=$3)
+      RETURNING day`,[date,r.version,scores]);
+    if(!queued.rows.length)return stale();
+    void writeQueuedDraft().catch(e=>console.error('Retry job:',writerFailure(e)));
+    return desk(req,res,date,'preview');
+  }
   if(action==='recipients'){
     const picked=req.body.extraIds;
     if(step!==3||!Array.isArray(picked)||!picked.length||eligible.filter(p=>picked.includes(p.uid)).length!==picked.length)return stale();
@@ -333,7 +358,7 @@ async function desk(req,res,date,action){
       }
       return res.status(403).json({error:'AI generation is not enabled.'});
     }catch(e){
-      const reason=/^(Writer [0-9]{3} [a-z_ ]+|Image provider [0-9]{3}|Invalid writing [a-z]+)$/.test(e.message)?e.message:e.name==='TimeoutError'?'Timed out':'Unexpected response';
+      const reason=action==='write'?writerFailure(e):/^Image provider [0-9]{3}$/.test(e.message)?e.message:'Artwork generation failed';
       return res.status(502).json({error:'Generation failed ('+reason+'). Your current draft is unchanged.'});
     }
   }
@@ -420,7 +445,7 @@ async function desk(req,res,date,action){
   }
   res.json({...view,...followup,step:r.copy.step||1,canSchedule,artPending:!!r.artstarted,
     choices:eligible.map(p=>({uid:p.uid,username:p.username,played:played.has(p.uid),selected:chosen.includes(p)})),
-    optional:r.state==='draft'?optional.map(({uid,username})=>({uid,username,selected:extras.some(e=>e.uid===uid)})):[],reviewCode,building,buildStage:job?.stage,writer:writerReady(),artist:!!process.env.OPENAI_API_KEY&&process.env.RECAP_AI_ART==='1',mediaStatus,message,players:r.state==='approved'?[]:players,state:r.state,copy:r.copy,
+    optional:r.state==='draft'?optional.map(({uid,username})=>({uid,username,selected:extras.some(e=>e.uid===uid)})):[],reviewCode,building,buildStage:r.copy.manual?'edited':job?.stage,buildFailure:job?.failure,writer:writerReady(),artist:!!process.env.OPENAI_API_KEY&&process.env.RECAP_AI_ART==='1',mediaStatus,message,players:r.state==='approved'?[]:players,state:r.state,copy:r.copy,
     image:'data:image/jpeg;base64,'+jpg.toString('base64'),imageHash,version:version()});
 }
 const baseURL=()=>process.env.PUBLIC_BASE_URL||process.env.RENDER_EXTERNAL_URL;
@@ -468,7 +493,7 @@ function mount(app){
       const {action,date=parts().ymd}=req.body;
       if(action==='subscriptions'||action==='subscribe')return await subscriptions(req,res);
       if(typeof date!=='string'||!/^\d{4}-\d\d-\d\d$/.test(date)||!Number.isFinite(Date.parse(date))||new Date(date).toISOString().slice(0,10)!==date)return res.status(400).json({error:'Invalid date'});
-      if(!['preview','mockup','write','illustrate','imageResult','additional','summary','artwork','back','cancel','schedule','recipients','save','skip','restore','test','send'].includes(action))return res.status(400).json({error:'Unknown action'});
+      if(!['preview','retryWriting','mockup','write','illustrate','imageResult','additional','summary','artwork','back','cancel','schedule','recipients','save','skip','restore','test','send'].includes(action))return res.status(400).json({error:'Unknown action'});
       return await desk(req,res,date,action);
     }catch(e){res.status(500).json({error:'Could not process recap. Check the text log before retrying.'});}
   });
@@ -560,6 +585,9 @@ async function tick(now=new Date()){
   await dispatch(now);
   await db.query(`UPDATE RecapReview SET artStarted=NULL,version=version+1,copy=copy||'{"artError":true}'::jsonb
     WHERE state='draft' AND artStarted<now()-interval '4 minutes'`);
+  await writeQueuedDraft();
+}
+async function writeQueuedDraft(){
   if(!writerReady())return;
   const {rows:[job]}=await db.query(`UPDATE RecapBuild SET stage='working',started=now(),attempts=attempts+1
     WHERE day=(SELECT day FROM RecapBuild WHERE stage='queued' OR
@@ -567,8 +595,8 @@ async function tick(now=new Date()){
     RETURNING to_char(day,'YYYY-MM-DD') AS day,revision,attempts`);
   if(!job)return;
   const {day,revision,attempts}=job;
-  const finish=stage=>db.query('UPDATE RecapBuild SET stage=$3 WHERE day=$1 AND revision=$2 AND attempts=$4',[day,revision,stage,attempts]);
-  if(attempts>2)return finish('failed');
+  const finish=(stage,reason=null)=>db.query('UPDATE RecapBuild SET stage=$3,failure=$5 WHERE day=$1 AND revision=$2 AND attempts=$4',[day,revision,stage,attempts,reason]);
+  if(attempts>3)return finish('failed','Writing interrupted');
   try{
     const {review,view,scores}=await prepare(day,true);
     if(!view.stats.length||review?.state!=='draft'||review.scores!==scores)return finish('closed');
@@ -581,8 +609,10 @@ async function tick(now=new Date()){
       [day,review.version,JSON.stringify(copy),scores,revision,attempts]);
     await finish(rows.length?'ready':'edited');
   }catch(e){
-    console.warn('Private recap preparation failed:',e.name);
-    await finish(attempts<2?'queued':'failed');
+    const reason=writerFailure(e);
+    console.warn('Private recap preparation failed:',day,attempts,reason);
+    const retry=attempts<3&&!/insufficient_quota|invalid_api_key|model_not_found|Writer 40[013]/.test(reason);
+    await finish(retry?'queued':'failed',reason);
   }
 }
 async function deliver(date,base,{ids,view},allowed,extras=[],reviewed=null){
