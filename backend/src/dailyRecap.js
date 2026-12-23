@@ -108,19 +108,28 @@ function dayBar(games, date) {
     const people = [
         ...field.values()
     ];
-    const strengths = new Map(people.map((p)=>{
-        const ranks = [
-            'wins',
-            'losses',
-            'diff'
-        ].map((k)=>100 * sum(people.filter((q)=>q !== p).map((q)=>p[k] === q[k] ? .5 : Number(k === 'losses' ? p[k] < q[k] : p[k] > q[k]))) / (people.length - 1));
+    const names = people.map((p)=>p.name), size = names.length;
+    const day = games.filter((g)=>g.day === date && valid(g));
+    const design = day.map((g)=>names.map((n)=>g.leftside.includes(n) ? 1 : g.rightside.includes(n) ? -1 : 0));
+    const estimates = new Map(day.map((game, skip)=>{
+        const matrix = names.map((_, i)=>Array.from({
+                length: size + 2
+            }, (_, j)=>design.reduce((total, row, t)=>{
+                    if (t === skip) return total;
+                    const gap = day[t].a - day[t].b;
+                    return total + row[i] * (j < size ? row[j] : j === size ? gap : Math.sign(gap));
+                }, i === j ? 3 : 0)));
+        for(let i = 0; i < size; i++){
+            const pivot = matrix[i][i];
+            matrix[i] = matrix[i].map((x)=>x / pivot);
+            for(let j = 0; j < size; j++)if (j !== i) {
+                const factor = matrix[j][i];
+                matrix[j] = matrix[j].map((x, k)=>x - factor * matrix[i][k]);
+            }
+        }
         return [
-            p.name,
-            avg([
-                ...ranks,
-                100 * p.wins / p.games.length,
-                100 * p.pf / (p.pf + p.pa)
-            ])
+            game,
+            matrix
         ];
     }));
     const rows = people.map((p)=>{
@@ -128,25 +137,30 @@ function dayBar(games, date) {
             const left = g.leftside.includes(p.name);
             const team = left ? g.leftside : g.rightside, opponents = left ? g.rightside : g.leftside;
             const mate = team.find((n)=>n !== p.name);
-            const won = left ? g.a > g.b : g.b > g.a;
+            const margin = left ? g.a - g.b : g.b - g.a;
+            const fit = estimates.get(g);
+            const baseline = (col)=>fit[names.indexOf(mate)][col] - sum(opponents.map((n)=>fit[names.indexOf(n)][col]));
+            const expected = baseline(size);
+            const result = Math.max(-1, Math.min(1, baseline(size + 1)));
+            const delta = margin - expected;
+            const outcome = Math.sign(margin) - result;
             return {
                 g,
-                won,
                 mate,
                 opponents,
-                mateRating: strengths.get(mate),
-                credit: won ? avg(opponents.map((n)=>strengths.get(n))) : 0
+                won: margin > 0,
+                margin,
+                expected,
+                delta,
+                expectedWin: (result + 1) / 2,
+                points: 4 * delta + 20 * outcome
             };
         });
-        const self = strengths.get(p.name), opp = avg(breakdown.map((b)=>b.credit)), partner = 100 - avg(breakdown.map((b)=>b.mateRating));
-        const raw = .3 * self + .6 * opp + .1 * partner;
+        const raw = Math.max(0, Math.min(100, 50 + avg(breakdown.map((b)=>b.points))));
         return {
             ...p,
             date,
             breakdown,
-            self,
-            opp,
-            partner,
             raw,
             score: tenth(raw),
             rank: 0
