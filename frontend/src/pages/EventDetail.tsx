@@ -36,6 +36,65 @@ function formatDuration(start?: string, end?: string): string {
   return formatMs(new Date(end).getTime() - new Date(start).getTime());
 }
 
+function MissedGame({id,players,games,onSaved}:{id:string;players:Player[];games:SubGame[];onSaved:()=>void}){
+  const {apiFetch}=useAuth()
+  const [open,setOpen]=useState(false)
+  const [extra,setExtra]=useState<string[]>([])
+  const [seats,setSeats]=useState(['','','',''])
+  const [scores,setScores]=useState(['',''])
+  const [size,setSize]=useState(2)
+  const [busy,setBusy]=useState(false)
+  const [error,setError]=useState('')
+  const roster=[...new Set([...players.map(p=>p.username??p.Username??''),...games.flatMap(g=>[...g.team1,...g.team2])].filter(Boolean))].sort()
+  const names=[...roster,...extra.filter(n=>!roster.includes(n))]
+  function begin(){
+    setSeats(['','','','']);setScores(['','']);setSize(2);setError('');setOpen(true)
+    apiFetch<{username:string}[]>('/api/admin/players').then(rows=>setExtra(rows.map(r=>r.username).sort()))
+      .catch(()=>setError('Only event players are available. Reopen to retry loading other players.'))
+  }
+  if(!open)return <button type="button" className="btn btn-primary" onClick={begin}>+ Add missed game</button>
+  const team1=seats.slice(0,size),team2=seats.slice(2,2+size)
+  const [a,b]=scores.map(Number)
+  const valid=[...team1,...team2].every(Boolean)&&new Set([...team1,...team2]).size===2*size&&scores.every(s=>/^\d{1,2}$/.test(s))&&a!==b
+  async function save(e:FormEvent){
+    e.preventDefault()
+    if(!valid||busy)return
+    setBusy(true);setError('')
+    try{
+      const fresh=await apiFetch<SubGame[]>('/api/games/'+id+'/subgames')
+      if(fresh.filter(g=>g.status==='completed').length!==games.length){setError('The scorebook changed. Refresh and check the games before adding another.');return}
+      await apiFetch('/api/games/'+id+'/subgame',{method:'POST',body:JSON.stringify({team1,team2,team1score:a,team2score:b})})
+      setOpen(false);onSaved()
+    }catch(err){setError(err instanceof Error?err.message:'Check the scorebook before retrying.')}
+    finally{setBusy(false)}
+  }
+  return <form className="card" style={{padding:16,display:'grid',gap:12}} onSubmit={save}>
+    <h2 style={{fontSize:21}}>Add missed game</h2>
+    <p>Appends game {games.length+1} to this event. The session stays closed. Scores and BAR update. No texts are sent. Review the recap again if it was already prepared.</p>
+    <select className="settings-input" aria-label="Game format" disabled={busy} value={size} onChange={e=>{setSize(Number(e.target.value));setSeats(['','','',''])}}>
+      <option value="2">Doubles</option><option value="1">Singles</option>
+    </select>
+    {[0,1].map(t=><div key={t}>
+      <b>Team {t+1}{t===0?' · Served first':''}</b>
+      <div style={{display:'grid',gridTemplateColumns:'minmax(0,1fr) 76px',gap:10,alignItems:'center',marginTop:6}}>
+        <div style={{display:'grid',gap:6}}>
+          {Array.from({length:size},(_,i)=>{const slot=t*2+i;return <select className="settings-input" key={slot} disabled={busy} style={{width:'100%',minWidth:0,minHeight:44}} aria-label={'Team '+(t+1)+' player '+(i+1)} value={seats[slot]} onChange={e=>setSeats(seats.map((v,j)=>j===slot?e.target.value:v))}>
+            <option value="">Choose player</option>
+            {names.map(n=><option key={n} disabled={seats.includes(n)&&seats[slot]!==n} value={n}>{n}</option>)}
+          </select>})}
+        </div>
+        <input className="settings-input" aria-label={'Team '+(t+1)+' score'} placeholder="Score" inputMode="numeric" maxLength={2} disabled={busy} style={{width:'100%',minHeight:46,textAlign:'center'}} value={scores[t]} onChange={e=>setScores(scores.map((v,j)=>t===j?e.target.value:v))}/>
+      </div>
+    </div>)}
+    {scores.every(Boolean)&&(!scores.every(s=>/^\d{1,2}$/.test(s))||a===b)&&<small>Use whole numbers from 0 to 99. Scores cannot tie.</small>}
+    {error&&<p role="alert">{error}</p>}
+    <div style={{display:'flex',gap:10,flexWrap:'wrap'}}>
+      <button type="submit" disabled={!valid||busy} className="btn btn-primary">{busy?'Saving…':'Save game'}</button>
+      <button type="button" disabled={busy} className="btn btn-secondary" onClick={()=>setOpen(false)}>Cancel</button>
+    </div>
+  </form>
+}
+
 export default function EventDetail() {
   const { id } = useParams<{ id: string }>();
   const { username, isAdmin, apiFetch } = useAuth();
@@ -181,11 +240,12 @@ export default function EventDetail() {
 
   const activeSubGame = subGames.find(sg => sg.status === 'in_progress');
   const completedSubGames = subGames.filter(sg => sg.status === 'completed');
-  const avgGameMs = completedSubGames.length > 0
-    ? completedSubGames.reduce((sum, sg) => {
+  const timedGames = completedSubGames.filter(g=>g.startedat && g.endedat);
+  const avgGameMs = timedGames.length > 0
+    ? timedGames.reduce((sum, sg) => {
         if (!sg.startedat || !sg.endedat) return sum;
         return sum + (new Date(sg.endedat).getTime() - new Date(sg.startedat).getTime());
-      }, 0) / completedSubGames.length
+      }, 0) / timedGames.length
     : null;
 
   // Fullscreen live-game view takes over completely while a game is running —
@@ -361,6 +421,7 @@ export default function EventDetail() {
           </div>
         )}
 
+        {isCompleted && isAdmin && <MissedGame key={id} id={id!} players={players} games={completedSubGames} onSaved={()=>{show('Game added to this event.', 'success');load()}}/>}
         {/* Completed games list */}
         {completedSubGames.length > 0 && (
           <div>
@@ -383,12 +444,14 @@ export default function EventDetail() {
                   <div key={sg.sgid} className="score-panel">
                     <div className="score-panel-label" style={{ fontSize: 15, marginBottom: 6, display: 'flex', gap: 6, alignItems: 'center', flexWrap: 'wrap' }}>
                       <span>GAME {idx + 1}</span>
+                      {sg.startedat ? <>
                       <span style={{ color: 'var(--gray-500)' }}>·</span>
                       <span style={{ color: 'var(--green)' }}>{formatShortTime(sg.startedat)}</span>
                       <span style={{ color: 'var(--gray-500)' }}>–</span>
                       <span style={{ color: 'var(--yellow-dark)' }}>{formatShortTime(sg.endedat)}</span>
                       <span style={{ color: 'var(--gray-500)' }}>·</span>
                       <span style={{ color: 'var(--white)', fontWeight: 700 }}>{formatDuration(sg.startedat, sg.endedat)}</span>
+                      </> : <span>Untimed</span>}
                     </div>
                     <div style={{ display: 'grid', gridTemplateColumns: '1fr auto 1fr', gap: 10, alignItems: 'center' }}>
                       <div>
