@@ -36,3 +36,9 @@ test('awards rank highest by default, lowest on request, then favor more games',
   assert.equal(rankAward(rows,score,true)[0].name,'A')
   assert.equal(rankAward(rows,r=>-r.value,true)[0].name,'B')
 })
+
+test('Most Pickled counts only losses at zero for both teammates on either side',()=>{
+  const h=rate([g,{...g,n:2,a:0,b:9},{...g,n:3,a:11,b:0},{...g,n:4,a:0,b:11}])
+  for(const name of ['A','B'])assert.equal(stats(h.get(name)).pickled,2)
+  for(const name of ['C','D'])assert.equal(stats(h.get(name)).pickled,1)
+})

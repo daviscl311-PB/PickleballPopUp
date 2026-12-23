@@ -49,7 +49,7 @@ export function stats(xs:Entry[]){
   let best=0,run=0
   for(const x of xs){run=x.win?Math.max(0,run)+1:Math.min(0,run)-1;best=Math.max(best,run)}
   return {xs,n,w,l:n-w,pf,pa,record:w+'–'+(n-w),win,expected,gap:win-expected,chem:(win-expected)*n/(n+10),
-    margin:(pf-pa)/n,best,streak:n?(run>0?'W':'L')+Math.abs(run):'—',shut:xs.filter(x=>!x.pa).length,
+    margin:(pf-pa)/n,best,streak:n?(run>0?'W':'L')+Math.abs(run):'—',shut:xs.filter(x=>!x.pa).length,pickled:xs.filter(x=>x.pf===0&&x.pa>0).length,
     sos:avg(xs.map(x=>x.opp)),rating:xs[n-1]?.rating??NaN,gain:n?xs[n-1].rating-xs[0].before:NaN,
     lift:(win-100*avg(xs.map(x=>x.expectedMate)))*n/(n+10)}
 }

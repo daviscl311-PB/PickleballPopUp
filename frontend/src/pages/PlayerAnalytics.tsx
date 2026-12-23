@@ -189,6 +189,7 @@ function Awards({rankings,pairs,vs,limits,open,person}:{rankings:RecordRow[];pai
     'The Rabbit':['Opponent against whom '+person+' beat expectations by the most',r=>person+' went '+projected(r)],
     'Ice in the Veins':['Highest win rate in games decided by 3 points or fewer',r=>r.record+' in '+r.n+' close games'],
     'Pickle Merchant':['Most wins without giving up a point',r=>r.shut+' of '+r.w+' wins were shutouts'],
+    'Most Pickled':['Most losses without scoring a point',r=>r.pickled+' of '+r.l+' losses '+(r.pickled===1?'was a shutout':'were shutouts')],
     'Fastest Rising':['Largest rating gain in the selected period',ratingChange],
     'The Recession':['Largest rating loss in the selected period',ratingChange],
     'Energizer Bunny':['Biggest win rate increase from the first 3 games to the last 3',split],
@@ -225,6 +226,7 @@ function Awards({rankings,pairs,vs,limits,open,person}:{rankings:RecordRow[];pai
     <section className="pa-box"><h2>Individual awards</h2>
       {award('Ice in the Veins',qualified.map(r=>({name:r.name,...stats(r.xs.filter(close))})).filter(r=>r.n>=limits.match),r=>r.win,percent)}
       {award('Pickle Merchant',qualified.filter(r=>r.shut),r=>r.shut,n=>n+(n===1?' shutout':' shutouts'))}
+      {award('Most Pickled',qualified.filter(r=>r.pickled).map(r=>({...r,xs:r.xs.filter(x=>x.pf===0&&x.pa>0)})),r=>r.pickled,n=>n+(n===1?' shutout loss':' shutout losses'))}
       {award('Fastest Rising',trends.filter(r=>r.gain>0),r=>r.gain,signed)}
       {award('The Recession',trends.filter(r=>r.gain<0),r=>r.gain,signed,true)}
       {award('Energizer Bunny',endurance.filter(r=>phases(r.xs).delta>0),r=>phases(r.xs).delta,pts)}
