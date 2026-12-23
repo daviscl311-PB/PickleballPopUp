@@ -1,0 +1,61 @@
+import {useMemo,useState} from 'react'
+import {useApi} from '../hooks/useApi'
+import {useAuth} from '../context/AuthContext'
+import type {Player,SubGame} from '../types'
+import type {Game} from './analytics'
+import {project,type Match} from './rotation'
+
+const namesOf=(ps:Player[])=>ps.map(p=>p.username??p.Username??'').filter(Boolean).sort()
+export default function ProjectedLineup({players,games,id,live,canRun,reload}:{
+  players:Player[];games:SubGame[];id:string;live:boolean;canRun:boolean;reload:()=>void
+}){
+  const {apiFetch}=useAuth()
+  const {data,error,refetch}=useApi<{games:Game[]}>('/api/games/analytics')
+  const [busy,setBusy]=useState(false)
+  const [warning,setWarning]=useState('')
+  const [confirm,setConfirm]=useState('')
+  const names=namesOf(players)
+  const rows=useMemo(()=>project(namesOf(players),games,data?.games??[],Number(id)),[players,games,data,id])
+  async function start(match:Match){
+    if(busy)return
+    setBusy(true);setWarning('')
+    try{
+      const [latest,roster]=await Promise.all([apiFetch<SubGame[]>('/api/games/'+id+'/subgames'),apiFetch<Player[]>('/api/games/'+id+'/players')])
+      if(latest.some(g=>g.status==='in_progress')||JSON.stringify(namesOf(roster))!==JSON.stringify(names)||
+        JSON.stringify(latest.filter(g=>g.status==='completed'))!==JSON.stringify(games)){
+        reload();return
+      }
+      await apiFetch('/api/games/'+id+'/startgame',{method:'POST',body:JSON.stringify({team1:match.team1,team2:match.team2,durationMinutes:15})})
+      reload()
+    }catch(e){setWarning(e instanceof Error?e.message:'Could not start game. Please refresh.')}
+    finally{setBusy(false);setConfirm('')}
+  }
+  function card(row:typeof rows[number],i:number){
+    const key=JSON.stringify([games.length,i,row])
+    const override=confirm===key
+    return <article key={key} style={{background:i?'var(--white)':'var(--green-light)',border:'1px solid var(--line)',borderRadius:12,padding:14,marginTop:10,overflowWrap:'anywhere'}}>
+      <div style={{display:'flex',alignItems:'center',justifyContent:'space-between',gap:10,flexWrap:'wrap'}}>
+        <div style={{flex:'1 1 180px'}}>
+          <small style={{fontWeight:700,color:'var(--green-dark)'}}>{i?'Projected '+(i+1):'Up next'} · Game {games.length+i+1}</small>
+          <div style={{fontWeight:700,fontSize:17,marginTop:5}}>{row.team1.join(' & ')} <small>vs.</small> {row.team2.join(' & ')}</div>
+          {!!row.rest.length&&<div style={{fontSize:14,marginTop:6}}>Sitting out · {row.rest.join(', ')}</div>}
+        </div>
+        {live&&canRun&&<button type="button" className="btn btn-primary" style={{minHeight:44}} disabled={busy||(!data&&!error)}
+          onClick={()=>i&&!override?setConfirm(key):start(row)}>{override?'Start now':i?'Start instead':'Start game'}</button>}
+      </div>
+      {override&&<div style={{marginTop:10}}>Starting this matchup early may interrupt the rotation. The lineup will adjust after you save the score. <button className="btn btn-secondary btn-sm" onClick={()=>setConfirm('')}>Cancel</button></div>}
+    </article>
+  }
+  return <section className="card" style={{padding:16,marginBottom:16}}>
+    <h2 style={{fontSize:21}}>Projected lineup</h2>
+    <p style={{fontSize:14,marginTop:6}}>{names.length===6?'Play two, sit one. Follow the order to keep the rotation.':names.length===4?'All four play each game.':'Court time rotates evenly. Play two, sit one requires six players.'} {data?'Teams use past doubles results and favor new partners.':' '}</p>
+    {!live&&<p style={{fontSize:14}}>Start the session to launch a matchup.</p>}
+    {error&&<p>Using rotation only. <button className="btn btn-secondary btn-sm" onClick={refetch}>Retry ratings</button></p>}
+    {warning&&<p role="alert">{warning}</p>}
+    {!data&&!error?<p>Balancing teams…</p>:<>
+      {card(rows[0],0)}
+      <details><summary style={{paddingTop:14,cursor:'pointer',fontWeight:700}}>Next 5 matchups</summary>
+      {rows.slice(1).map((r,i)=>card(r,i+1))}</details>
+    </>}
+  </section>
+}

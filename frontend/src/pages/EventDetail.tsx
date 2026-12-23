@@ -1,3 +1,4 @@
+import ProjectedLineup from './ProjectedLineup';
 import { useState, useEffect, FormEvent } from 'react';
 import { useParams, useNavigate, Link } from 'react-router-dom';
 import { useAuth } from '../context/AuthContext';
@@ -87,13 +88,15 @@ export default function EventDetail() {
     const same = <T,>(prev: T, next: T) => (JSON.stringify(prev) === JSON.stringify(next) ? prev : next);
     const t = setInterval(async () => {
       try {
-        const [events, fresh] = await Promise.all([
+        const [events, fresh, roster] = await Promise.all([
           apiFetch<Game[]>(`/api/games?username=${username}`),
           apiFetch<SubGame[]>(`/api/games/${id}/subgames`),
+          apiFetch<Player[]>(`/api/games/${id}/players`),
         ]);
         const ev = events.find(g => String(g.gid ?? g.GID) === String(id));
         if (ev) setEvent(prev => same(prev, ev));
         setSubGames(prev => same(prev, fresh));
+        setPlayers(prev => same(prev, roster));
       } catch { /* offline for a moment: next tick */ }
     }, 4000);
     return () => clearInterval(t);
@@ -335,6 +338,9 @@ export default function EventDetail() {
 
       <div style={{ display: 'flex', flexDirection: 'column', gap: 16 }}>
 
+        {(isScheduled || isInProgress) && new Set(players.map(p=>p.username??p.Username).filter(Boolean)).size>=4 &&
+          <ProjectedLineup id={id!} players={players} games={completedSubGames} live={isInProgress} canRun={canRun} reload={load}/>}
+
         {/* Start-session prompt */}
         {isScheduled && canRun && players.length >= 2 && (
           <div className="card" style={{ padding: '28px 24px', textAlign: 'center', borderStyle: 'dashed' }}>
@@ -346,7 +352,7 @@ export default function EventDetail() {
         )}
 
         {/* Start-game prompt (session running, no games yet) */}
-        {isInProgress && canRun && completedSubGames.length === 0 && (
+        {isInProgress && canRun && players.length < 4 && completedSubGames.length === 0 && (
           <div className="card" style={{ padding: '28px 24px', textAlign: 'center', borderStyle: 'dashed' }}>
             <div style={{ fontSize: 32, marginBottom: 8 }}>🏓</div>
             <div style={{ fontWeight: 600, marginBottom: 4 }}>Session is live</div>
