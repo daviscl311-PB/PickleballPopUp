@@ -1,4 +1,4 @@
-import {BarTrends,BarProfile} from './BarTrends'
+import {BarTrends,BarProfile,useTrendScroll} from './BarTrends'
 import {barHistory} from './barHistory'
 import {performance,carryWinners} from './bpr'
 import {useEffect,useMemo,useRef,useState} from 'react'
@@ -125,18 +125,24 @@ function TrendChart({xs,open}:{xs:Entry[];open:Open}){
   const values=xs.slice(size-1).map((_,i)=>pct(xs.slice(i,i+size)))
   const [point,setPoint]=useState(-1)
   const i=point<0||point>=values.length?values.length-1:point
-  const x=(index:number)=>values.length===1?150:300*index/(values.length-1)
+  const scroll=useTrendScroll(i,values.length)
+  const span=Math.max(264,(values.length-1)*44)
+  const x=(index:number)=>values.length===1?span/2:span*index/(values.length-1)
   const path=values.map((v,k)=>x(k)+','+(100-v)).join(' ')
   return <section className="pa-box">
     <div className="pa-top"><h2>Rolling win rate</h2><Picker label="Games" value={window} options={['20','50']} set={v=>{setPoint(-1);setWindow(v)}}/></div>
     {i<0?<p>Needs {size} games. Expand your dates to see the chart.</p>:<>
       <strong>{percent(values[i])} · {fmt(xs[i+size-1].g.day)}</strong>
-      <svg viewBox="-4 -5 308 110" width="100%" role="img" aria-label={'Win percentage over the last '+size+' games, on a 0 to 100 percent scale'}>
-        {[0,25,50,75,100].map(y=><path key={y} d={'M0 '+y+'H300'} stroke={y===50?'#8e9b8d':'#e1e5da'} strokeDasharray={y===50?'3 2':''}/>)}
+      <div ref={scroll} style={{minWidth:0,overflowX:'auto'}}>
+      <svg viewBox={`-25 -28 ${span+50} 140`} style={{display:'block',minWidth:span+50}} width="100%" role="img" aria-label={'Win percentage over the last '+size+' games, on a 0 to 100 percent scale'}>
+        {[0,25,50,75,100].map(y=><path key={y} d={'M0 '+y+'H'+span} stroke={y===50?'#8e9b8d':'#e1e5da'} strokeDasharray={y===50?'3 2':''}/>)}
         <polyline points={path} stroke="#166349" strokeWidth="2" fill="none" strokeLinejoin="round"/>
-        <circle cx={x(i)} cy={100-values[i]} r="3.5" fill="#a8be2e" stroke="#19392e"/>
-      </svg>
-      <small>0–100% · dashed line at 50%. Drag to inspect a window.</small>
+        {values.map((v,k)=><g key={k} onClick={()=>setPoint(k)} style={{cursor:'pointer'}}>
+          <circle cx={x(k)} cy={100-v} r={k===i?4:2.5} fill={k===i?'#a8be2e':'#166349'} stroke="#19392e"/>
+          <text x={x(k)} y={90-v} textAnchor="middle" fontWeight="700" fontSize="12" fill="#103c36" stroke="white" strokeWidth="4" paintOrder="stroke">{percent(v)}</text>
+        </g>)}
+      </svg></div>
+      <small>0–100% · dashed line at 50%. Swipe the chart or drag the slider to inspect a window.</small>
       {values.length>1&&<input type="range" min={0} max={values.length-1} value={i} aria-label="Rolling window" onChange={e=>setPoint(+e.target.value)}/>}
       <Line title={'Games '+(i+1)+'–'+(i+size)} xs={xs.slice(i,i+size)} open={open}/>
     </>}
