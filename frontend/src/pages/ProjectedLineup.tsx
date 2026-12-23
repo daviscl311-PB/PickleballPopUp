@@ -5,6 +5,7 @@ import type {Player,SubGame} from '../types'
 import type {Game} from './analytics'
 import {project,type Match} from './rotation'
 
+const available=(p:Player)=>!(p as Player & {away?:boolean}).away
 const namesOf=(ps:Player[])=>ps.map(p=>p.username??p.Username??'').filter(Boolean).sort()
 export default function ProjectedLineup({players,games,id,live,canRun,reload}:{
   players:Player[];games:SubGame[];id:string;live:boolean;canRun:boolean;reload:()=>void
@@ -14,14 +15,25 @@ export default function ProjectedLineup({players,games,id,live,canRun,reload}:{
   const [busy,setBusy]=useState(false)
   const [warning,setWarning]=useState('')
   const [confirm,setConfirm]=useState('')
-  const names=namesOf(players)
-  const rows=useMemo(()=>project(namesOf(players),games,data?.games??[],Number(id)),[players,games,data,id])
+  const names=namesOf(players.filter(available))
+  const away=namesOf(players.filter(p=>!available(p)))
+  const [edit,setEdit]=useState<{roster:string[];previous:string[];out:string[]}|null>(null)
+  async function reset(){
+    if(!edit||busy)return
+    setBusy(true);setWarning('')
+    try{
+      await apiFetch('/api/games/'+id+'/rotation',{method:'POST',body:JSON.stringify({roster:edit.roster,previous:edit.previous,away:edit.out})})
+      setEdit(null);reload()
+    }catch(e){setWarning(e instanceof Error?e.message:'Could not update rotation.')}
+    finally{setBusy(false)}
+  }
+  const rows=useMemo(()=>project(namesOf(players.filter(available)),games,data?.games??[],Number(id)),[players,games,data,id])
   async function start(match:Match){
     if(busy)return
     setBusy(true);setWarning('')
     try{
       const [latest,roster]=await Promise.all([apiFetch<SubGame[]>('/api/games/'+id+'/subgames'),apiFetch<Player[]>('/api/games/'+id+'/players')])
-      if(latest.some(g=>g.status==='in_progress')||JSON.stringify(namesOf(roster))!==JSON.stringify(names)||
+      if(latest.some(g=>g.status==='in_progress')||JSON.stringify(namesOf(roster.filter(available)))!==JSON.stringify(names)||
         JSON.stringify(latest.filter(g=>g.status==='completed'))!==JSON.stringify(games)){
         reload();return
       }
@@ -47,15 +59,33 @@ export default function ProjectedLineup({players,games,id,live,canRun,reload}:{
     </article>
   }
   return <section className="card" style={{padding:16,marginBottom:16}}>
-    <h2 style={{fontSize:21}}>Projected lineup</h2>
+    <div style={{display:'flex',justifyContent:'space-between',alignItems:'center',gap:10,flexWrap:'wrap'}}>
+      <h2 style={{fontSize:21}}>Projected lineup</h2>
+      {canRun&&!edit&&<button className="btn btn-secondary" disabled={busy} style={{minHeight:44}} onClick={()=>{setWarning('');setConfirm('');setEdit({roster:namesOf(players),previous:away,out:away})}}>Reset lineup</button>}
+    </div>
+    {warning&&<p role="alert">{warning}</p>}
+    {edit?<div>
+      <p style={{marginTop:10}}>Keep everyone still playing checked. Uncheck anyone who left. Completed games, scores and BAR stay on record.</p>
+      {edit.roster.map(n=><label key={n} style={{display:'flex',alignItems:'center',gap:12,minHeight:46,borderBottom:'1px solid var(--line)'}}>
+        <input type="checkbox" style={{width:22,height:22}} disabled={busy} checked={!edit.out.includes(n)} onChange={()=>setEdit({...edit,out:edit.out.includes(n)?edit.out.filter(v=>v!==n):[...edit.out,n]})}/>{n}
+      </label>)}
+      <p style={{margin:'10px 0'}}>{edit.roster.length-edit.out.length} still playing. {edit.roster.length-edit.out.length<4?'Doubles projections will pause.':'Only upcoming matchups will change.'}</p>
+      <div style={{display:'flex',gap:8,flexWrap:'wrap'}}>
+        <button className="btn btn-primary" disabled={busy} onClick={reset}>{busy?'Updating…':'Rebuild lineup'}</button>
+        <button className="btn btn-secondary" disabled={busy} onClick={()=>{setEdit(null);setWarning('')}}>Cancel</button>
+      </div>
+    </div>:<>
+    {!!away.length&&<p style={{marginTop:8}}>Out for now · {away.join(', ')}{canRun?' · Use Reset lineup to bring someone back.':''}</p>}
+    {names.length<4?<p>Waiting for four active players to project doubles.</p>:<>
     <p style={{fontSize:14,marginTop:6}}>{names.length===6?'Play two, sit one. Follow the order to keep the rotation.':names.length===4?'All four play each game.':'Court time rotates evenly. Play two, sit one requires six players.'} {data?'Teams use past doubles results and favor new partners.':' '}</p>
     {!live&&<p style={{fontSize:14}}>Start the session to launch a matchup.</p>}
     {error&&<p>Using rotation only. <button className="btn btn-secondary btn-sm" onClick={refetch}>Retry ratings</button></p>}
-    {warning&&<p role="alert">{warning}</p>}
     {!data&&!error?<p>Balancing teams…</p>:<>
       {card(rows[0],0)}
       <details><summary style={{paddingTop:14,cursor:'pointer',fontWeight:700}}>Next 5 matchups</summary>
       {rows.slice(1).map((r,i)=>card(r,i+1))}</details>
+    </>}
+    </>}
     </>}
   </section>
 }
