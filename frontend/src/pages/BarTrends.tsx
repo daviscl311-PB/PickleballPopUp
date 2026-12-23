@@ -1,3 +1,5 @@
+import {BarBreakdown} from './BarBreakdown'
+import {barExplanation} from './overallBar'
 import {useState,useId} from 'react'
 import type {barHistory} from './barHistory'
 import {Link} from 'react-router-dom'
@@ -6,7 +8,7 @@ type History=ReturnType<typeof barHistory>
 const val=(x:number|null)=>x==null?'—':x.toFixed(1)
 const date=(s:string)=>new Date(s+'T12:00Z').toLocaleDateString('en-US',{month:'short',day:'numeric',year:'numeric',timeZone:'UTC'})
 const change=(x:number)=> (x>0?'+':'')+x.toFixed(1)
-const note='Your BAR averages qualifying days equally. Partner and opponent averages count each appearance using that player’s BAR on the day you met. Players with fewer than 3 games that day are skipped.'
+const note=barExplanation+' Your BAR averages qualifying days equally. Partner and opponent averages count each appearance using that player’s BAR on the day you met. Players with fewer than 3 games that day are skipped.'
 function Empty(){return <section className="pa-box"><h2>Daily BAR</h2><p>Play at least three doubles games on one day to qualify. Try a wider date range.</p></section>}
 
 export function BarProfile({data,go}:{data:History;go:()=>void}){
@@ -66,6 +68,7 @@ export function BarTrends({data,name}:{data:History;name:string}){
       <div className="pa-metrics">{[['BAR',val(d.score)],['Partners',val(d.partnerAvg)],['Opponents',val(d.opponentAvg)]].map(([k,v])=><div key={k}><small>{k}</small><b>{v}</b></div>)}</div>
       <small>{i?change(d.score-days[i-1].score)+' pts from the previous qualifying day':'First qualifying day in range'} · Rank #{d.rank}</small>
     </div>
+    <details key={d.date}><summary style={{cursor:'pointer',padding:'12px 0',fontWeight:700}}>Performance vs. expectation · {date(d.date)}</summary><BarBreakdown day={d}/></details>
     <small>{last?'Tap the chart or drag the slider. Each point is one qualifying day. ':'Another qualifying day will show the change. '}{note}</small>
   </section>
 }

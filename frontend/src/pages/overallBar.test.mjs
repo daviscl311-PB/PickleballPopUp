@@ -24,3 +24,19 @@ test('unequal days count equally and short days do not count',()=>{
  assert.equal(dayBar(all,'2026-12-03').short.length,4)
  assert.equal(overallBar(all,'','',14).length,0)
 })
+test('the game being measured cannot influence its expected margin or win chance',()=>{
+ const list=games.slice(0,5)
+ const first=xs=>dayBar(xs,xs[0].day).qualified.find(p=>p.name==='A').breakdown[0]
+ const a=first(list),b=first([{...list[0],a:2,b:9},...list.slice(1)])
+ assert.equal(a.expected,b.expected)
+ assert.equal(a.expectedWin,b.expectedWin)
+ assert.ok(Math.abs(a.points-b.points-(4*13+40))<1e-8)
+})
+test('neutral teammates and opponents give the 50/50 baseline',()=>{
+ const one=games[1]
+ const a=dayBar([one,{...one,a:3,b:9},{...one,a:9,b:8}],one.day).qualified.find(p=>p.name==='A')
+ const last=a.breakdown[2]
+ assert.equal(last.expected,0)
+ assert.equal(last.expectedWin,.5)
+ assert.equal(last.points,24)
+})

@@ -1,7 +1,7 @@
 import {useMemo} from 'react'
 import {useApi} from '../hooks/useApi'
 import {percent,type Game} from './analytics'
-import {overallBar} from './overallBar'
+import {barExplanation,overallBar} from './overallBar'
 import {Download} from 'lucide-react'
 
 export default function BarBoard({from,to,user}:{from:string;to:string;user:string}){
@@ -47,6 +47,6 @@ export default function BarBoard({from,to,user}:{from:string;to:string;user:stri
         </div>
       </details>)}
     </div>
-    <p style={{fontSize:13,lineHeight:1.6,marginTop:14}}>Every day starts fresh. Average BAR gives each day with at least 3 completed doubles games equal weight. Only games on those days count toward the 20-game minimum. Averages use unrounded daily scores. Tap a player for daily results.</p>
+    <p style={{fontSize:13,lineHeight:1.6,marginTop:14}}>{barExplanation} Average BAR gives each day with at least 3 completed doubles games equal weight. Only games on those days count toward the 20-game minimum. Averages use unrounded daily scores. Tap a player for daily results.</p>
   </section>
 }
