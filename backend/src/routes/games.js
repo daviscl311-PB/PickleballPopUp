@@ -259,10 +259,44 @@ router.post("/:id/scream", requireAdmin, (req, res) => {
   res.json({ count });
 });
 
+// Keep the event roster and played games independent of availability for projections.
+let rotationSchema;
+function ensureRotation(){
+  return rotationSchema ||= db.query(`CREATE TABLE IF NOT EXISTS RotationBreaks (
+    gid integer REFERENCES Games(gid) ON DELETE CASCADE,
+    uid integer REFERENCES Users(uid) ON DELETE CASCADE,
+    PRIMARY KEY(gid,uid))`).catch(e=>{rotationSchema=null;throw e});
+}
+router.post('/:id/rotation',hostOrAdmin,async(req,res)=>{
+  const {away,previous,roster}=req.body;
+  const gid=req.params.id;
+  if(![away,previous,roster].every(a=>Array.isArray(a)&&a.every(x=>typeof x==='string'))||
+     !away.every(n=>roster.includes(n)))return res.status(400).json({error:'Invalid rotation'});
+  try{
+    await ensureRotation();
+    await db.transaction(async client=>{
+      const {rows:[event]}=await client.query('SELECT status FROM Games WHERE gid=$1 FOR UPDATE',[gid]);
+      if(!event||event.status==='completed')rejectLineup('This session has ended.',409);
+      const {rows}=await client.query(`SELECT u.username,u.uid,b.uid IS NOT NULL AS away
+        FROM GamePlayers p JOIN Users u ON u.uid=p.uid LEFT JOIN RotationBreaks b ON b.gid=p.gid AND b.uid=p.uid
+        WHERE p.gid=$1 AND p.status IN ('joined','selected') FOR UPDATE OF p`,[gid]);
+      const same=(list,expected)=>JSON.stringify(list.map(r=>r.username).sort())===JSON.stringify([...expected].sort());
+      if(!same(rows,roster)||!same(rows.filter(r=>r.away),previous))rejectLineup('Roster changed. Cancel and reopen Reset lineup.',409);
+      for(const row of rows){
+        if(away.includes(row.username)===row.away)continue;
+        await client.query(row.away?'DELETE FROM RotationBreaks WHERE gid=$1 AND uid=$2':
+          'INSERT INTO RotationBreaks(gid,uid) VALUES ($1,$2) ON CONFLICT DO NOTHING',[gid,row.uid]);
+      }
+    });
+    res.json({success:true});
+  }catch(e){res.status(e.lineupStatus||500).json({error:e.lineupStatus?e.message:'Could not update rotation. Please retry.'})}
+});
+
 router.get("/:id/players", async (req, res) => {
   try {
+    await ensureRotation();
     const { rows } = await db.query(`
-      SELECT Users.Username
+      SELECT Users.Username, EXISTS(SELECT 1 FROM RotationBreaks b WHERE b.gid=GamePlayers.gid AND b.uid=GamePlayers.uid) AS away
       FROM GamePlayers
       JOIN Users ON GamePlayers.UID = Users.UID
       WHERE GamePlayers.GID = $1 AND GamePlayers.Status IN ('joined', 'selected')
