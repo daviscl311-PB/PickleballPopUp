@@ -172,12 +172,39 @@ function Awards({rankings,pairs,vs,limits,open,person}:{rankings:RecordRow[];pai
   const chem=pairs.filter(x=>x.n>=limits.chem)
   const rivals=vs.filter(x=>x.n>=limits.match)
   const endurance=trends.filter(r=>phases(r.xs).first.length>=6)
+  const projected=(r:RecordRow)=>r.record+' ('+percent(r.win)+') vs. '+percent(r.expected)+' expected'
+  const replacement=(r:RecordRow)=>r.record+' ('+percent(r.win)+') vs. '+percent(100*r.xs.reduce((a,x)=>a+x.expectedMate,0)/r.n)+' projected with a 1500-rated substitute'
+  const ratingChange=(r:RecordRow)=>'Rating went from '+r.xs[0].before.toFixed(1)+' to '+r.rating.toFixed(1)+' over '+r.n+' games'
+  const split=(r:RecordRow)=>{
+    const {first,last}=phases(r.xs)
+    return percent(pct(first))+' early vs. '+percent(pct(last))+' late across '+first.length/3+' sessions'
+  }
+  const descriptions:Record<string,[string,(r:RecordRow)=>string]>={
+    'Power Couple':['Highest win rate as partners',r=>r.record+' together in '+r.n+' games'],
+    'Best Chemistry':['Pair that beat its projected win rate by the most after adjusting for sample size',projected],
+    'Toxic Relationship':['Pair that fell furthest below its projected win rate after adjusting for sample size',projected],
+    'The Backpack':['Biggest gain over a substitute’s projected win rate, adjusted for sample size',replacement],
+    'The Anchor':['Biggest drop below a substitute’s projected win rate, adjusted for sample size',replacement],
+    'The Boogeyman':['Opponent who held '+person+' furthest below expectations',r=>person+' went '+projected(r)],
+    'The Rabbit':['Opponent against whom '+person+' beat expectations by the most',r=>person+' went '+projected(r)],
+    'Ice in the Veins':['Highest win rate in games decided by 3 points or fewer',r=>r.record+' in '+r.n+' close games'],
+    'Pickle Merchant':['Most wins without giving up a point',r=>r.shut+' of '+r.w+' wins were shutouts'],
+    'Fastest Rising':['Largest rating gain in the selected period',ratingChange],
+    'The Recession':['Largest rating loss in the selected period',ratingChange],
+    'Energizer Bunny':['Biggest win rate increase from the first 3 games to the last 3',split],
+    'Out of Gas':['Biggest win rate drop from the first 3 games to the last 3',split]
+  }
   function award(title:string,rows:RecordRow[],score:(r:RecordRow)=>number,format:(n:number)=>string,low=false){
     const sorted=rows.slice().sort((a,b)=>(low?1:-1)*(score(b)-score(a))||b.n-a.n||a.name.localeCompare(b.name))
     const top=sorted[0]
-    if(!top)return <div className="pa-line"><span>{title}<small>No qualifying result yet</small></span></div>
+    const [meaning,why]=descriptions[title]
+    const label=<span><b>{title}</b> - {meaning}</span>
+    if(!top)return <div className="pa-line"><span>{label}<small>No qualifying result yet</small></span></div>
     const tie=sorted.filter(r=>Math.abs(score(r)-score(top))<1e-8).length
-    return <Line title={title} detail={top.name+' · '+top.n+' games'+(tie>1?' · '+tie+' tied':'')} open={(_,xs)=>open(top.name,xs)} score={format(score(top))} xs={top.xs}/>
+    return <button className="pa-line" onClick={()=>open(top.name,top.xs)}>
+      <span>{label}<small><b>{top.name} · {format(score(top))}</b>{tie>1?' · '+tie+' tied':''}</small><small>{why(top)}</small></span>
+      <ChevronRight size={16} style={{flexShrink:0}}/>
+    </button>
   }
   const pts=(n:number)=>signed(n)+' pts'
   const lift=qualified.filter(r=>r.n>=limits.chem)
@@ -197,7 +224,7 @@ function Awards({rankings,pairs,vs,limits,open,person}:{rankings:RecordRow[];pai
     </section>
     <section className="pa-box"><h2>Individual awards</h2>
       {award('Ice in the Veins',qualified.map(r=>({name:r.name,...stats(r.xs.filter(close))})).filter(r=>r.n>=limits.match),r=>r.win,percent)}
-      {award('Pickle Merchant',qualified.filter(r=>r.shut),r=>r.shut,n=>n+' shutouts')}
+      {award('Pickle Merchant',qualified.filter(r=>r.shut),r=>r.shut,n=>n+(n===1?' shutout':' shutouts'))}
       {award('Fastest Rising',trends.filter(r=>r.gain>0),r=>r.gain,signed)}
       {award('The Recession',trends.filter(r=>r.gain<0),r=>r.gain,signed,true)}
       {award('Energizer Bunny',endurance.filter(r=>phases(r.xs).delta>0),r=>phases(r.xs).delta,pts)}
