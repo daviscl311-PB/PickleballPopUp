@@ -61,7 +61,7 @@ const meanings={
   'W-L':'Games won and lost during the selected period. For example, 6–3 means six wins and three losses.',
   'Win%':'Wins divided by games played, rounded to the nearest whole percent.',
   Rank:'Daily BAR rank. Tied scores share a rank. Three completed doubles games are required.',
-  BAR:'Average daily BARn Adjusted Rating. Each day with 3 or more completed doubles games counts equally. ' + barExplanation + ' A dash means no qualifying day. Other columns include all recorded results.',
+  BAR:'BARn Adjusted Rating (0–100). This column averages your daily BAR over the selected dates. Each day with at least 3 completed doubles games counts equally. A dash means no qualifying days.\n\n50 means you met expectations. Above 50 means you did better than an average player would with your partner against the same opponents. Below 50 means you did worse.\n\n50% scoring margin — How much better or worse was the point difference than expected? A close loss can earn credit here.\n50% wins and losses — An upset win earns more credit. Losing as the favorite costs more.\n\nEach game’s expectations come from the other doubles games that day. Past ratings and game duration have no effect.',
   PF:'Points for. Total points scored by the player’s teams across all games.',
   AvgF:'Average points scored by the player’s team per game. Divide PF by games played.',
   PA:'Points against. Total points scored by opposing teams.',
@@ -103,7 +103,7 @@ export function PlayerStatsTable({ rows, combined = false, highlight, period }: 
   return <>
     <div className="no-print" style={{maxWidth:740,margin:'10px auto',fontSize:14,lineHeight:1.5}}>
       {showBar&&error&&<button type="button" className="btn btn-secondary" onClick={refetch}>Retry loading BAR</button>}
-      <div id={helpId} aria-live="polite" style={{padding:'8px 12px',borderRadius:8,background:'#eff6f4',color:'#173c39'}}>
+      <div id={helpId} aria-live="polite" style={{whiteSpace:'pre-line',padding:'8px 12px',borderRadius:8,background:'#eff6f4',color:'#173c39'}}>
         {active?<><b>{active}</b> — {recap&&active==='BAR'?'Daily BARn Adjusted Rating. '+barExplanation+' A dash means fewer than three completed doubles games.':meanings[active]} <button type="button" onClick={()=>setActive(null)} style={{textDecoration:'underline',cursor:'pointer',color:'inherit',background:'transparent',border:0,padding:6}}>Close explanation</button></>:period?'Tap a heading to sort and see its meaning. Tap again to reverse. Records sort by wins, then fewer losses.':'Tap a column heading to see what it means.'}
       </div>
     </div>
