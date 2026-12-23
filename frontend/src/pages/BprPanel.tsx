@@ -16,11 +16,11 @@ export default function BprPanel({games,date}:{games:Game[];date:string}){
   const winners=carryWinners(rows)
   const multiple=new Set(games.filter(g=>g.day===date).map(g=>g.gid)).size>1
   const grid={display:'grid',gridTemplateColumns:'2rem minmax(0,1fr) 3.6rem 3.5rem',alignItems:'center',padding:'10px 6px',gap:4}
-  return <section aria-label="Daily BPR" style={{fontSize:14,fontVariantNumeric:'tabular-nums',lineHeight:1.5,overflowWrap:'anywhere'}}>
-    <h2 className="report-heading">Daily rank · BARn Performance Rating</h2>
+  return <section aria-label="Daily BAR" style={{fontSize:14,fontVariantNumeric:'tabular-nums',lineHeight:1.5,overflowWrap:'anywhere'}}>
+    <h2 className="report-heading">Daily rank · BARn Adjusted Rating</h2>
     <p>All completed doubles games on {date}. Tap a player for the breakdown.</p>
     <div style={{...grid,background:'var(--green-light)',color:'var(--green-dark)',fontWeight:700}}>
-      <span>#</span><span>Player</span><span>W–L</span><span style={{textAlign:'right'}}>BPR</span>
+      <span>#</span><span>Player</span><span>W–L</span><span style={{textAlign:'right'}}>BAR</span>
     </div>
     {rows.map(r=><details key={r.name} style={{borderBottom:'1px solid var(--line)'}}>
       <summary style={{...grid,cursor:'pointer',minHeight:44}}>
@@ -42,7 +42,7 @@ export default function BprPanel({games,date}:{games:Game[];date:string}){
       {winners.length===0&&<p>No qualifying gain yet.</p>}
       {winners.map(r=><p key={r.name}><strong>{r.name} · +{r.carry} percentage points</strong><br/>{percent(100*r.win)} won vs. {percent(100*r.expected)} expected</p>)}
     </article>
-    <details><summary style={{cursor:'pointer',padding:'14px 0',fontWeight:600}}>How BPR works</summary>
+    <details><summary style={{cursor:'pointer',padding:'14px 0',fontWeight:600}}>How BAR works</summary>
       <p>Strength blends 70% pre-day Elo win probability against a 1500 player and 30% win rate that day, leaving out the current game and adding one win and one loss. New players start at 1500.</p>
       <p>Win quality (50%) averages both opponents’ strength on wins and zero on losses across all games. Partner adjustment (30%) starts at 50 and adds half the gap between actual and expected win percentages. Win rate supplies the final 20%.</p>
       <p>Expected wins compare the odds of an average player and your partner with the opposing pair, using each team’s mean strength. Stronger partners raise the expectation. Ties share rank at one decimal. Short sessions are less reliable.</p>

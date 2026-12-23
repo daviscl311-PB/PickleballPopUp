@@ -48,7 +48,7 @@ export default function SessionReport() {
               />
               <h2 className="report-heading">Player Stats</h2>
               <PlayerStatsTable rows={data.stats} highlight={username} />
-              {username?<SessionBpr key={JSON.stringify(data.games)} id={data.gid}/>:<Link to="/login">Sign in for daily BPR</Link>}
+              {username?<SessionBpr key={JSON.stringify(data.games)} id={data.gid}/>:<Link to="/login">Sign in for daily BAR</Link>}
               <DailyMatchups key={data.gid} games={data.games} />
             </>
           )}
