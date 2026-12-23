@@ -50,3 +50,16 @@ test('single game has neutral strength and shared ranks, ignoring bad results',(
  assert.deepEqual(dailyRank([g,{...g,s1:9},{...g,team1:null}]).map(r=>[r.rank,r.score]),[[1,50],[1,50],[3,0],[3,0]])
  assert.deepEqual(dailyRank([]),[])
 })
+
+import {dayBar} from './overallBar.ts'
+test('12/22 daily strength and opponent credit use the 30/60/10 formula',()=>{
+ const date='2026-12-22'
+ const rs=dayBar(scores.map(g=>({a:g.s1,b:g.s2,leftside:g.team1,rightside:g.team2,day:date,n:g.n,gid:18})),date).qualified
+ const h=rs.find(r=>r.name==='H')
+ assert.ok(Math.abs(h.self-(30+100+90+80+100*44/69)/5)<1e-8)
+ const s=n=>rs.find(r=>r.name===n).self
+ assert.ok(Math.abs(h.opp-(4*s('B')+2*s('D')+s('C')+s('N'))/10)<1e-8)
+ assert.ok(Math.abs(h.partner-(100-(2*s('N')+s('B')+s('D')+s('S'))/5))<1e-8)
+ assert.equal(h.raw,.3*h.self+.6*h.opp+.1*h.partner)
+ console.log(rs.map(r=>[r.name,r.score]))
+})

@@ -106,7 +106,7 @@ export default function Leaderboard() {
       <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'flex-start', marginBottom: 28 }}>
         <div>
           <div className="page-title">Leaderboard</div>
-          <div className="page-subtitle">{bar?"BARn Adjusted Rating · Minimum 20 completed doubles games":"Ranked by win percentage · Minimum 20 completed games"} in the selected period</div>
+          <div className="page-subtitle">{bar?"Average daily BAR · Minimum 20 qualifying games (3+ per day)":"Ranked by win percentage · Minimum 20 completed games"} in the selected period</div>
         </div>
         {!bar && players.length > 0 && (
           <button className="btn btn-secondary btn-sm" onClick={() => exportCSV(players, filtered ? `_${from || 'start'}_to_${to || 'today'}` : '')}>
