@@ -1,3 +1,5 @@
+import BarBoard from './BarBoard';
+import {Link} from 'react-router-dom';
 import { useState } from 'react';
 import { useSearchParams } from 'react-router-dom';
 import { useApi } from '../hooks/useApi';
@@ -74,6 +76,8 @@ export default function Leaderboard() {
   const query = new URLSearchParams(backwards ? {} : { ...(from && { from }), ...(to && { to }) }).toString();
   const { data: raw, loading, error } = useApi<LeaderboardEntry[]>(`/api/games/leaderboard${query ? `?${query}` : ''}`);
   const { username } = useAuth();
+  const [mode,setMode]=useState<"BAR"|"Win %">("BAR");
+  const bar=!!username && mode==="BAR";
   const filtered = !!(from || to);
 
   const players: RichEntry[] = (raw ?? []).map(p => {
@@ -102,15 +106,18 @@ export default function Leaderboard() {
       <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'flex-start', marginBottom: 28 }}>
         <div>
           <div className="page-title">Leaderboard</div>
-          <div className="page-subtitle">Ranked by win percentage · Minimum 20 completed games in the selected period</div>
+          <div className="page-subtitle">{bar?"BARn Adjusted Rating · Minimum 20 completed doubles games":"Ranked by win percentage · Minimum 20 completed games"} in the selected period</div>
         </div>
-        {players.length > 0 && (
+        {!bar && players.length > 0 && (
           <button className="btn btn-secondary btn-sm" onClick={() => exportCSV(players, filtered ? `_${from || 'start'}_to_${to || 'today'}` : '')}>
             <Download size={13} /> Export CSV
           </button>
         )}
       </div>
 
+      {username?<div style={{display:'flex',gap:8,marginBottom:14}}>
+        {(['BAR','Win %'] as const).map(m=><button key={m} aria-pressed={mode===m} className={'btn '+(mode===m?'btn-primary':'btn-secondary')} style={{minHeight:44}} onClick={()=>setMode(m)}>{m}</button>)}
+      </div>:<p><Link to="/login?next=%2Fleaderboard">Sign in for BAR standings</Link></p>}
       <div className="results-range">
         <label>From <input type="date" className="settings-input" value={from} max={to || undefined} onChange={e => setFrom(e.target.value)} /></label>
         <label>To <input type="date" className="settings-input" value={to} min={from || undefined} onChange={e => setTo(e.target.value)} /></label>
@@ -123,6 +130,7 @@ export default function Leaderboard() {
       </div>
       {backwards && <div role="alert" style={{ color: 'var(--danger)', fontSize: 13, marginBottom: 12 }}>The start date must be before the end date.</div>}
 
+      {bar && username ? (!backwards && <BarBoard user={username} from={from} to={to}/>) : <>
       {me && myRank && (
         <div style={{ display: 'grid', gridTemplateColumns: 'repeat(4, 1fr)', gap: 12, marginBottom: 28 }}>
           {[
@@ -203,6 +211,7 @@ export default function Leaderboard() {
           })}
         </div>
       )}
+      </>}
     </div>
   );
 }
