@@ -69,3 +69,7 @@ export function phases(xs:Entry[]){
 export function shift(day:string,n:number){
   const d=new Date(day+'T12:00:00Z');d.setUTCDate(d.getUTCDate()+n);return d.toISOString().slice(0,10)
 }
+
+export function rankAward<T extends {name:string;n:number}>(rows:T[],score:(row:T)=>number,low=false){
+  return rows.slice().sort((a,b)=>(low?1:-1)*(score(a)-score(b))||b.n-a.n||a.name.localeCompare(b.name))
+}

@@ -27,3 +27,12 @@ test('early and late groups do not overlap and reset each session',()=>{
   assert.equal(stats(a).best,3)
   assert.equal(stats(a.slice(0,1)).chem,50/11)
 })
+
+import {rankAward} from './analytics.ts'
+test('awards rank highest by default, lowest on request, then favor more games',()=>{
+  const rows=[{name:'A',n:10,value:60},{name:'B',n:23,value:69.6},{name:'C',n:11,value:69.6}]
+  const score=r=>r.value
+  assert.equal(rankAward(rows,score)[0].name,'B')
+  assert.equal(rankAward(rows,score,true)[0].name,'A')
+  assert.equal(rankAward(rows,r=>-r.value,true)[0].name,'B')
+})

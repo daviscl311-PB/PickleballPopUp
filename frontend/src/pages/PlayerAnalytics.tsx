@@ -3,7 +3,7 @@ import {Link} from 'react-router-dom'
 import {ChevronRight, X, SlidersHorizontal} from 'lucide-react'
 import {useAuth} from '../context/AuthContext'
 import {useApi} from '../hooks/useApi'
-import {close,group,pct,percent,phases,rate,shift,signed,splits,stats,valid,type Entry,type Game,type RecordRow} from './analytics'
+import {rankAward,close,group,pct,percent,phases,rate,shift,signed,splits,stats,valid,type Entry,type Game,type RecordRow} from './analytics'
 import './analytics.css'
 
 const tabs=['Profile','Partners','Opponents','Compare','Trends','Awards']
@@ -195,7 +195,7 @@ function Awards({rankings,pairs,vs,limits,open,person}:{rankings:RecordRow[];pai
     'Out of Gas':['Biggest win rate drop from the first 3 games to the last 3',split]
   }
   function award(title:string,rows:RecordRow[],score:(r:RecordRow)=>number,format:(n:number)=>string,low=false){
-    const sorted=rows.slice().sort((a,b)=>(low?1:-1)*(score(b)-score(a))||b.n-a.n||a.name.localeCompare(b.name))
+    const sorted=rankAward(rows,score,low)
     const top=sorted[0]
     const [meaning,why]=descriptions[title]
     const label=<span><b>{title}</b> - {meaning}</span>
