@@ -1,3 +1,5 @@
+import {BarTrends,BarProfile} from './BarTrends'
+import {barHistory} from './barHistory'
 import {performance,carryWinners} from './bpr'
 import {useEffect,useMemo,useRef,useState} from 'react'
 import {Link} from 'react-router-dom'
@@ -277,6 +279,7 @@ function Dashboard({games,today}:{games:Game[];today:string}){
   const people=[...roster.keys()].sort((a,b)=>a.localeCompare(b))
   const person=people.find(p=>p.toLowerCase()===selected.toLowerCase())||people[0]||''
   const xs=roster.get(person)||empty,r=stats(xs),ps=partners.get(person)||[],vs=opponents.get(person)||[]
+  const barData=useMemo(()=>barHistory(games,lower,upper,person),[games,lower,upper,person])
   const withPartner=tab==='Partners'
   const matchRows=withPartner?ps:vs
   const qualified=rankings.filter(x=>x.n>=limits.player).sort((a,b)=>b.rating-a.rating)
@@ -311,6 +314,7 @@ function Dashboard({games,today}:{games:Game[];today:string}){
     {!people.length?<section className="pa-box">{lower>upper?'Choose a start date before the end date.':'No qualifying doubles games. Try a wider date range.'}</section>:<>
     {tab==='Profile'&&<>
       <RecordCard title={person} xs={xs} open={open}/>
+      <BarProfile data={barData} go={()=>go("Trends")}/>
       <div className="pa-columns"><section className="pa-box"><h2>Partners</h2>
         {highlight('Most frequent',ps,'most')}{highlight('Best win rate',ps,'best')}{highlight('Lowest win rate',ps,'low')}{highlight('Best chemistry',ps,'chem')}
         <button className="pa-more" onClick={()=>go('Partners')}>All partners & heat map →</button>
@@ -320,7 +324,7 @@ function Dashboard({games,today}:{games:Game[];today:string}){
         <button className="pa-more" onClick={()=>go('Opponents')}>All opponents & heat map →</button>
       </section></div>
       <section className="pa-box"><h2>Performance</h2>
-        <div className="pa-metrics">{[['Rating',Math.round(r.rating)],['Schedule strength',Math.round(r.sos)],['Best win streak',r.best],['Point differential',r.pf-r.pa],['Shutouts won',r.shut],['Expected win rate',percent(r.expected)]].map(([k,v])=><div key={k}><small>{k}</small><b>{v}</b></div>)}</div>
+        <div className="pa-metrics">{[['Elo rating',Math.round(r.rating)],['Opponent Elo',Math.round(r.sos)],['Best win streak',r.best],['Point differential',r.pf-r.pa],['Shutouts won',r.shut],['Expected win rate',percent(r.expected)]].map(([k,v])=><div key={k}><small>{k}</small><b>{v}</b></div>)}</div>
         <Line title="Close games · within 3" xs={xs.filter(close)} open={open}/>
         <Line title="Last 10" xs={xs.slice(-10)} open={open}/>
         <button className="pa-more" onClick={()=>go('Trends')}>Explore performance trends →</button>
@@ -335,6 +339,7 @@ function Dashboard({games,today}:{games:Game[];today:string}){
     </>}
     {tab==='Compare'&&<Compare key={person} person={person} xs={xs} people={people} open={open} minimum={limits.team} individual={limits.match}/>}
     {tab==='Trends'&&<>
+      <BarTrends key={person+lower+upper} data={barData} name={person}/>
       <Trends key={person+lower+upper} xs={xs} minimum={limits.trend} open={open}/>
       <section className="pa-box"><h2>Group form</h2>
         <small>Win rate over each player’s last 10, 30 and 90 games in range. A dash means too few games. Tap for scores.</small>
