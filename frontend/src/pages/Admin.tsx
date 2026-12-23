@@ -222,7 +222,7 @@ export default function Admin() {
 }
 
 type Copy={held?:boolean;artError?:boolean;notes?:string;scene?:string;summary?:string;target?:string;headline:string;sub:string;quip:string;roast:string;which:number;art?:string};
-type Edition=Recap & {step?:number;artPending?:boolean;canSchedule?:boolean;choices?:{uid:number;username:string;played:boolean;selected:boolean}[];history?:{username:string;state:string}[];remaining?:{uid:number;username:string}[];listKey?:string;optional?:{uid:number;username:string;selected:boolean}[];building?:boolean;buildStage?:string;reviewCode?:string;writer:boolean;artist:boolean;mediaStatus:string;players:string[];state:string;copy?:Copy;image:string;imageHash:string;version:string;message:string};
+type Edition=Recap & {step?:number;artPending?:boolean;canSchedule?:boolean;choices?:{uid:number;username:string;played:boolean;selected:boolean}[];history?:{username:string;state:string}[];remaining?:{uid:number;username:string}[];listKey?:string;optional?:{uid:number;username:string;selected:boolean}[];building?:boolean;buildStage?:string;buildFailure?:string;reviewCode?:string;writer:boolean;artist:boolean;mediaStatus:string;players:string[];state:string;copy?:Copy;image:string;imageHash:string;version:string;message:string};
 function RecapDesk(){
   const {apiFetch}=useAuth();
   const [date,setDate]=useState('');
@@ -320,7 +320,10 @@ function RecapDesk(){
         await upload(new File([bytes],'scene.png',{type:'image/png'}),writing);
       }
       else if(action==='illustrate')throw Error('No image returned. Please try again.');
-      else {change(result);selectPanel('');}
+      else {
+        change(result);selectPanel('');
+        if(action==='write')setData(d=>d&&({...d,buildStage:'rewritten'}));
+      }
     }catch(e){
       if(combined&&writing.summary){selectPanel('');setError('Your new text is ready. Use Generate new artwork to retry the illustration.');}
       else setError(e instanceof Error?e.message:'Generation failed');
@@ -406,7 +409,12 @@ function RecapDesk(){
         </div>:<>
           {step===1&&<>
             <h2>Review the summary &amp; roast</h2>
-            {data.buildStage==='failed'&&<p role="alert">Automatic writing failed. Rewrite or edit the draft below.</p>}
+            {data.buildStage==='failed'&&!dirty&&!busy&&<div role="alert">
+              <p>Automatic writing failed{data.buildFailure?' ('+data.buildFailure+')':''}. Your draft is still available.</p>
+              {data.writer&&<button className="btn btn-secondary" onClick={()=>run('retryWriting')}>Retry automatic writing</button>}
+            </div>}
+            {dirty&&<button className="btn btn-secondary" disabled={busy} onClick={()=>run('save')}>Save private draft</button>}
+            {busy&&<p role="status">Working on your draft…</p>}
             <div style={{...stack,lineHeight:1.5}}>
               <strong>{copy.headline}</strong><p>{copy.summary||data.headline}</p>
               {copy.roast&&<div style={{paddingLeft:14,borderLeft:'3px solid var(--yellow)'}}><strong>Roast of the day</strong><p>{copy.roast}</p></div>}
