@@ -1,3 +1,4 @@
+import {DaySummary} from './DailyMatchups';
 import { useState, useEffect, FormEvent } from 'react';
 import { Link } from 'react-router-dom';
 import { ChevronLeft, ChevronRight, Printer, ClipboardList } from 'lucide-react';
@@ -134,6 +135,7 @@ function DailyRecap() {
       {!data && !error && <span>Loading the scorebook…</span>}
       {data && <>
         <Breakdown data={data} />
+        <DaySummary date={data.date} />
         <strong>Daily texts · {data.subscribed ? 'Subscribed' : 'Off'}</strong>
         <p>Get an illustrated recap by MMS or a text link with your record, group stats and roast. Subscribed players who played are included by default. The organizer can include other subscribers for that day. One recap per day after approval. Message and data rates may apply. Reply STOP to stop all texts.</p>
         {!data.enabled && <small>Recaps require manual approval.</small>}

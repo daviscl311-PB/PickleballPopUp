@@ -1,0 +1,26 @@
+import {test} from 'node:test'
+import assert from 'node:assert/strict'
+import {dailyPairs} from './dailyPairs.ts'
+const scores='DB NH 3 9,CN SD 2 9,HB SC 8 9,HD NB 9 8,CD NS 9 8,CB HS 1 9,DB HN 4 9,CN DS 9 3,SB CD 6 9,BN CS 2 9,CD SN 2 11,SN CD 8 11'.split(',').map((s,i)=>{
+ const [l,r,a,b]=s.split(' ')
+ return {team1:[...l],team2:[...r],s1:+a,s2:+b,n:i+1}
+})
+test('rotating teams count opponents once and preserve both sides of each record',()=>{
+ const {sections:s,count}=dailyPairs(scores,'C')
+ assert.equal(count,9)
+ assert.deepEqual(s[0].rows.map(p=>[p.b,p.games.length,p.wins]),[['S',7,4]])
+ assert.deepEqual(s[2].rows.map(p=>[p.b,p.games.length,p.wins]),[['D',4,3]])
+})
+test('ties, shutouts, invalid and winless results',()=>{
+ const g={...scores[0],s1:0}
+ const d=dailyPairs([g,{...g,s2:0},{...g,team1:['B','B']},{...g,s2:null}])
+ assert.equal(d.count,1)
+ assert.deepEqual(d.sections.map(s=>s.rows.length),[4,4,2,1])
+ assert.equal(dailyPairs([g],'B').sections[1].rows.length,0)
+})
+test('daily leaders include both directions of a split series',()=>{
+ const s=dailyPairs(scores).sections
+ assert.deepEqual(s[0].rows.map(p=>[p.a,p.b,p.games.length]),[['D','N',8]])
+ assert.deepEqual(s[1].rows.map(p=>p.a+p.b),['CS','DN','HB','ND'])
+ assert.deepEqual(s[3].rows.map(p=>[p.a,p.b,p.wins]),[['C','D',3]])
+})

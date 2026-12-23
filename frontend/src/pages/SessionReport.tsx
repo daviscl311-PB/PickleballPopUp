@@ -1,3 +1,4 @@
+import DailyMatchups from './DailyMatchups';
 import { useState } from 'react';
 import { useParams, Link } from 'react-router-dom';
 import { ArrowLeft, Printer } from 'lucide-react';
@@ -46,6 +47,7 @@ export default function SessionReport() {
               />
               <h2 className="report-heading">Player Stats</h2>
               <PlayerStatsTable rows={data.stats} highlight={username} />
+              <DailyMatchups key={data.gid} games={data.games} />
             </>
           )}
         </div>
