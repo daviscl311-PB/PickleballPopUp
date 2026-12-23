@@ -20,7 +20,7 @@
 .pa-metrics{grid-template-columns:repeat(3,minmax(0,1fr));gap:8px}
 .pa-metrics div{background:var(--gray-100);border-radius:8px;padding:12px}
 .pa-metrics b{font-size:22px}
-.pa-tabs{display:grid;grid-template-columns:repeat(6,minmax(0,1fr));gap:4px;background:#e2e5dc;border-radius:12px;padding:4px;position:sticky;top:6px;z-index:4}
+.pa-tabs{display:grid;grid-template-columns:repeat(6,minmax(0,1fr));gap:4px;background:#e2e5dc;border-radius:12px;padding:4px}
 .pa-tabs button{border-radius:9px;font-weight:600}
 .pa-tabs button[aria-pressed=true]{color:white;background:var(--green)}
 .pa .pa-score{background:var(--green-dark);border-radius:16px;color:#fff;display:grid;gap:16px;padding:22px 24px;text-align:left;font-size:14px}
@@ -45,6 +45,7 @@ details.pa-box p{font-size:14px;margin:10px 0}
 .pa input{accent-color:var(--green)}
 .pa-table>*{display:grid;grid-template-columns:1.5fr 1fr 1fr 1fr;gap:6px;text-align:right;width:100%;padding:12px 0;border-top:1px solid var(--line);align-items:center}
 .pa-table>div{font-size:12px;color:var(--gray-700);text-transform:uppercase}
+.pa-table>div:first-child{position:sticky;top:0;z-index:2;background:var(--white);border-bottom:1px solid var(--line)}
 .pa-table>* :first-child{text-align:left;overflow-wrap:anywhere}
 .pa-table small{grid-column:1/-1;text-align:left;font-size:12px}
 .pa-gridscroll{overflow:auto;max-height:60vh;overscroll-behavior:contain;border:1px solid var(--line);border-radius:8px}
@@ -67,10 +68,10 @@ details.pa-box p{font-size:14px;margin:10px 0}
 @media(hover:hover){.pa-line:not(:disabled):hover,.pa-table button:hover,.pa-dialog a:hover{background:var(--green-light)}}
 @media(max-width:850px){
  .pa-columns{grid-template-columns:minmax(0,1fr)}
- .pa-tabs{grid-template-columns:repeat(3,minmax(0,1fr));top:54px}
+ .pa-tabs{grid-template-columns:repeat(3,minmax(0,1fr))}
  .pa-tabs button{font-size:13px}
 }
-@media(min-width:769px) and (max-width:850px){.pa-tabs{top:5px}}
+@media(max-width:768px){.pa-table>div:first-child{top:52px}}
 @media(max-width:520px){
  .pa{gap:13px}
  .pa-box{padding:14px;gap:10px}
