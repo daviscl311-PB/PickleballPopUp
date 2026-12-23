@@ -2,7 +2,7 @@ import {useId,useMemo,useState} from 'react'
 import {useApi} from '../hooks/useApi'
 import {useAuth} from '../context/AuthContext'
 import {type Game} from '../pages/analytics'
-import {overallBar} from '../pages/overallBar'
+import {barExplanation,overallBar} from '../pages/overallBar'
 import type { ReportGame, PlayerStatRow } from '../types';
 
 // Tables in the layout of the sponsor's monthly report: navy headers, close/blowout/shutout row colours, centred numbers.
@@ -61,7 +61,7 @@ const meanings={
   'W-L':'Games won and lost during the selected period. For example, 6–3 means six wins and three losses.',
   'Win%':'Wins divided by games played, rounded to the nearest whole percent.',
   Rank:'Daily BAR rank. Tied scores share a rank. Three completed doubles games are required.',
-  BAR:'Average daily BARn Adjusted Rating. Each day with 3 or more completed doubles games counts equally. Daily BAR is 30% personal strength, 60% opponent credit and 10% partner adjustment. A dash means no qualifying day. Other columns include all recorded results.',
+  BAR:'Average daily BARn Adjusted Rating. Each day with 3 or more completed doubles games counts equally. ' + barExplanation + ' A dash means no qualifying day. Other columns include all recorded results.',
   PF:'Points for. Total points scored by the player’s teams across all games.',
   AvgF:'Average points scored by the player’s team per game. Divide PF by games played.',
   PA:'Points against. Total points scored by opposing teams.',
@@ -104,7 +104,7 @@ export function PlayerStatsTable({ rows, combined = false, highlight, period }: 
     <div className="no-print" style={{maxWidth:740,margin:'10px auto',fontSize:14,lineHeight:1.5}}>
       {showBar&&error&&<button type="button" className="btn btn-secondary" onClick={refetch}>Retry loading BAR</button>}
       <div id={helpId} aria-live="polite" style={{padding:'8px 12px',borderRadius:8,background:'#eff6f4',color:'#173c39'}}>
-        {active?<><b>{active}</b> — {recap&&active==='BAR'?'Daily BARn Adjusted Rating. A dash means fewer than three completed doubles games.':meanings[active]} <button type="button" onClick={()=>setActive(null)} style={{textDecoration:'underline',cursor:'pointer',color:'inherit',background:'transparent',border:0,padding:6}}>Close explanation</button></>:period?'Tap a heading to sort and see its meaning. Tap again to reverse. Records sort by wins, then fewer losses.':'Tap a column heading to see what it means.'}
+        {active?<><b>{active}</b> — {recap&&active==='BAR'?'Daily BARn Adjusted Rating. '+barExplanation+' A dash means fewer than three completed doubles games.':meanings[active]} <button type="button" onClick={()=>setActive(null)} style={{textDecoration:'underline',cursor:'pointer',color:'inherit',background:'transparent',border:0,padding:6}}>Close explanation</button></>:period?'Tap a heading to sort and see its meaning. Tap again to reverse. Records sort by wins, then fewer losses.':'Tap a column heading to see what it means.'}
       </div>
     </div>
     <div className="report-scroll">
