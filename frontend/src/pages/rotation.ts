@@ -17,7 +17,9 @@ export function project(names:string[],played:Match[],history:Game[],eventId:num
       const strength=(t:string[])=>t.reduce((s,n)=>s+rating(n),0)/2
       const repeats=(t:string[])=>games.filter(g=>[g.team1,g.team2].some(side=>t.every(n=>side.includes(n)))).length
       const gap=Math.abs(strength(team1)-strength(team2))
-      const cost=gap+12*(repeats(team1)+repeats(team2))
+      const previous=games.slice().reverse().find(g=>four.every(n=>seats(g).includes(n)))
+      const sameMatch=previous&&[previous.team1,previous.team2].some(side=>team1.every(n=>side.includes(n)))
+      const cost=gap+12*(repeats(team1)+repeats(team2))+(sameMatch?75:0)
       const served=(t:string[])=>games.reduce((s,g)=>s+t.filter(n=>g.team1.includes(n)).length,0)
       return served(team1)>served(team2)?{team1:team2,team2:team1,cost}:{team1,team2,cost}
     }).sort((a,b)=>a.cost-b.cost)[0]
