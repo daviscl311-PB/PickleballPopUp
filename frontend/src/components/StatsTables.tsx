@@ -1,8 +1,8 @@
 import {useId,useMemo,useState} from 'react'
 import {useApi} from '../hooks/useApi'
 import {useAuth} from '../context/AuthContext'
-import {rate,type Game} from '../pages/analytics'
-import {performance as barScores} from '../pages/bpr'
+import {type Game} from '../pages/analytics'
+import {overallBar} from '../pages/overallBar'
 import type { ReportGame, PlayerStatRow } from '../types';
 
 // Tables in the layout of the sponsor's monthly report: navy headers, close/blowout/shutout row colours, centred numbers.
@@ -60,7 +60,7 @@ const meanings={
   Player:'The player whose results appear in this row. Players are listed by win percentage.',
   'W-L':'Games won and lost during the selected period. For example, 6–3 means six wins and three losses.',
   'Win%':'Wins divided by games played, rounded to the nearest whole percent.',
-  BAR:'BARn Adjusted Rating combines quality of wins (50%), performance relative to your partners and opponents (30%) and win rate (20%). Each completed doubles game counts equally. The summary includes players below the leaderboard’s 20-game minimum. A dash means no qualifying games.',
+  BAR:'Average daily BARn Adjusted Rating. Each day with 3 or more completed doubles games counts equally. Daily BAR is 30% personal strength, 60% opponent credit and 10% partner adjustment. A dash means no qualifying day. Other columns include all recorded results.',
   PF:'Points for. Total points scored by the player’s teams across all games.',
   AvgF:'Average points scored by the player’s team per game. Divide PF by games played.',
   PA:'Points against. Total points scored by opposing teams.',
@@ -79,8 +79,7 @@ export function PlayerStatsTable({ rows, combined = false, highlight, period }: 
   const {data,loading,error,refetch}=useApi<{games:Game[]}>(showBar?'/api/games/analytics':'')
   const ratings=useMemo(()=>{
     if(!data||!period||!showBar)return new Map<string,number>()
-    const history=rate(data.games.filter(g=>g.day<=period.to))
-    return new Map(barScores([...history].map(([name,xs])=>({name,xs:xs.filter(x=>x.g.day>=period.from)}))).map(r=>[r.name,r.score]))
+    return new Map(overallBar(data.games,period.from,period.to,0).map(r=>[r.name,r.score]))
   },[data,period?.from,period?.to,showBar])
   const [active,setActive]=useState<Column|null>(null)
   const helpId=useId()
