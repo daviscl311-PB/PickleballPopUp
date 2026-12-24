@@ -659,3 +659,55 @@ router.delete("/reset", requireAdmin, async (req, res) => {
 });
 
 module.exports = router;
+// The callback has a fixed, registerable path. The browser checks the full
+// random state and PKCE verifier before exchanging the short-lived code.
+router.get('/spotify/callback', (req,res)=>{
+  const {state,code}=req.query;
+  const match=typeof state==='string' && /^(\d{1,10})\.([a-f0-9]{32})$/.exec(state);
+  if(!match) return res.status(400).send('Invalid callback. Reopen Court Remote.');
+  res.set('Cache-Control','no-store');
+  res.redirect('/events/'+match[1]+'?remote=1#'+new URLSearchParams({
+    state,code:typeof code==='string'?code:''
+  }));
+});
+
+let markerTable;
+function prepareMarkers(){
+  return markerTable ||= db.query(`CREATE TABLE IF NOT EXISTS CourtMarkers (
+    marker uuid PRIMARY KEY, sgid integer NOT NULL REFERENCES SubGames(sgid) ON DELETE CASCADE,
+    author text NOT NULL, kind text NOT NULL, tapped bigint NOT NULL,
+    video bigint, removed boolean NOT NULL DEFAULT false)`)
+    .catch(err=>{markerTable=null;throw err});
+}
+router.get('/:id/markers', requireUser, async(req,res)=>{
+  try{
+    await prepareMarkers();
+    const {rows}=await db.query(`SELECT marker,m.sgid,kind,tapped::float8 AS tapped,
+      video::float8 AS video,author=$2 AS mine FROM CourtMarkers m
+      JOIN SubGames g ON g.sgid=m.sgid WHERE g.gid=$1 AND NOT removed
+      ORDER BY tapped,marker`,[req.params.id,req.user.username]);
+    res.set('Cache-Control','no-store').json({rows,now:Date.now()});
+  }catch(e){res.status(500).json({error:'Could not load court markers'});}
+});
+router.post('/:id/markers',async(req,res)=>{
+  const {marker,sgid,kind,tapped,video,removed}=req.body;
+  if(typeof marker!=='string'||!/^[a-f0-9]{8}(-[a-f0-9]{4}){3}-[a-f0-9]{12}$/.test(marker)||
+     !Number.isSafeInteger(sgid)||!['Body Bag','Net Cord','Outburst','Great Rally','Winner','Replay'].includes(kind)||
+     !Number.isSafeInteger(tapped)||tapped>Date.now()+15000||tapped<0||
+     !(video===null||Number.isSafeInteger(video)&&video>=0&&video<=86400000)||typeof removed!=='boolean')
+    return res.status(400).json({error:'Invalid marker'});
+  try{
+    await prepareMarkers();
+    // A retry cannot create a duplicate or bring an undone tag back.
+    const result=await db.query(`INSERT INTO CourtMarkers(marker,sgid,author,kind,tapped,video,removed)
+      SELECT $1,sgid,$2,$3,$4::bigint,$5,$6 FROM SubGames
+      WHERE gid=$7 AND sgid=$8 AND startedat IS NOT NULL
+        AND to_timestamp($4::bigint/1000.0) BETWEEN startedat - interval '5 seconds'
+        AND coalesce(endedat,now()) + interval '15 seconds'
+      ON CONFLICT(marker) DO UPDATE SET removed=CourtMarkers.removed OR excluded.removed
+      WHERE CourtMarkers.author=excluded.author AND CourtMarkers.sgid=excluded.sgid
+      RETURNING marker`,[marker,req.user.username,kind,tapped,video,removed,req.params.id,sgid]);
+    if(!result.rows.length)return res.status(409).json({error:'Check game time'});
+    res.json({ok:true});
+  }catch(e){res.status(500).json({error:'Could not save marker'});}
+});
