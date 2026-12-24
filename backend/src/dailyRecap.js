@@ -189,7 +189,8 @@ function columnFacts(games, timers, stats) {
     const played=g=>g.team1.includes(p.player)||g.team2.includes(p.player);
     const marathons=longest.filter(played);
     const court=total(timed.filter(played));
-    return {...p,closeW:games.filter(g=>Math.abs(g.s1-g.s2)<=3&&(g.s1>g.s2?g.team1:g.team2).includes(p.player)).length,court:Math.floor(court/1000),courtTime:clock(court),longGames:marathons.length,
+    const record=list=>list.filter(played).map(g=>'Game '+g.game+' '+(g.winners.includes(p.player)?'won':'lost')+' '+g.score+' ('+g.time+')');
+    return {...p,gameLog:record(results),longestTwo:record(timed.slice(0,2)),closeW:games.filter(g=>Math.abs(g.s1-g.s2)<=3&&(g.s1>g.s2?g.team1:g.team2).includes(p.player)).length,court:Math.floor(court/1000),courtTime:clock(court),longGames:marathons.length,
       longTime:clock(total(marathons)),longWins:marathons.filter(g=>g.winners.includes(p.player)).length,
       pickles:results.filter(g=>played(g)&&!g.winners.includes(p.player)&&/^0–|–0$/.test(g.score)).length};
   });
@@ -299,8 +300,10 @@ function fitWriting(text,n){
 }
 async function writeDay(view,notes='',target='',tone='friendly',previous=''){
   const keys=['headline','sub','quip','summary','roast','scene','clockNote','awardComments'];
+  const signal=AbortSignal.timeout(55000);
+  async function generate(draft){
   const response=await fetch('https://api.openai.com/v1/responses',{
-    method:'POST',signal:AbortSignal.timeout(55000),
+    method:'POST',signal,
     headers:{Authorization:'Bearer '+process.env.OPENAI_API_KEY,'Content-Type':'application/json'},
     body:JSON.stringify({model:process.env.RECAP_MODEL||'gpt-5.4-mini',store:false,max_output_tokens:4000,
       text:{format:{type:'json_schema',name:'recap',strict:true,schema:{
@@ -308,7 +311,8 @@ async function writeDay(view,notes='',target='',tone='friendly',previous=''){
       }}},
       instructions:`Write The BARn Burner for friends who play pickleball together in Fairhope. Write plain, conversational American English. Use paddle, never racket. Sound like a local sports columnist who knows the group, with the dry delivery of a British golf commentator. Give the day a plot. Open with a sharp, specific contrast, follow two or three surprising threads through the actual games and give the rest of the group a quick mention. Avoid generic filler, clichés and roll calls. Earn every joke with a fact. Build to one sharp callback in the roast. No stock jokes about paperwork, zoning, municipal services, ledgers or committees. Make it sound like a friend telling the guys what happened over lunch. A good joke could only have happened to this player today. Look for patterns across the longest games and their scores. Leave shutouts to the automatic Pickle Jar award. A doubles shutout is one game with two losing players. Never count player awards as games. Never invent events, quotations, motives, shots or stats. Editor notes are the only extra source of anecdotes. Respect exclusions in your prose. Keep editorial directions private. Never recycle previous lines.
 Return plain text JSON fields. headline: punchy newspaper headline up to 55 characters. sub: short verified score line up to 90. quip: witty cover caption up to 90. summary: 2–4 short paragraphs separated by blank lines, max 1050 characters. Include the day's BAR leader, score and rank if available. Distinguish BAR from win rate. clockNote: up to 280 characters of funny commentary on a real timing pattern, e.g. a shutout that took longer than a close game. Empty if untimed. Times are minutes:seconds. Untimed games count for results only. awardComments: array of one dry, original one-liner under 90 characters per supplied award in order. The app prints the award titles, winners, reasons, times and matchups separately. Do not repeat those lists or add headings in the prose. roast: up to 480 characters, name the target if supplied, otherwise pick the best comic angle. Give the stat, build the joke, land a final punchline. Friendly means gentle and encouraging, normal means pointed locker-room banter, hard means merciless about their game. Only tease play. No personal attacks. scene: vivid cartoon direction under 300 characters based on the joke with the featured players named on their shirts.`,
-      input:JSON.stringify({date:view.date,games:view.gameCount,...view.column,notes,target,tone,previous})})
+      input:JSON.stringify({date:view.date,games:view.gameCount,...view.column,notes,target,tone,previous,draft,
+        task:draft?'Act as the final sports editor. Return the corrected complete draft using the same schema. Audit each sentence including the roast and captions against the player gameLog, longestTwo and verified awards. Scores are team1 then team2. Use the explicit won/lost labels. Only Iron Lung has the most court time. Time Bandit means appearances, not most time. Remove unsupported claims about who carried a team, sequence or speed of untimed games. Keep the best joke and sharpen the punchline. Prefer short concrete sentences over forced metaphors. Never print editing notes.':'Write a first draft.'})})
   });
   if(!response.ok){
     const info=(await response.json().catch(()=>({}))).error;
@@ -317,7 +321,9 @@ Return plain text JSON fields. headline: punchy newspaper headline up to 55 char
   }
   const result=await response.json();
   if(result.status==='incomplete')throw Error('Incomplete writing');
-  const raw=JSON.parse(result.output?.flatMap(x=>x.content||[]).find(x=>x.type==='output_text')?.text||'{}');
+  return JSON.parse(result.output?.flatMap(x=>x.content||[]).find(x=>x.type==='output_text')?.text||'{}');
+  }
+  const raw=await generate(await generate());
   const out={};
   for(const [key,n] of Object.entries({headline:65,sub:110,quip:110,summary:1150,roast:600,scene:350})){
     if(typeof raw[key]!=='string'||!raw[key].trim())throw Error('Invalid writing '+key);
