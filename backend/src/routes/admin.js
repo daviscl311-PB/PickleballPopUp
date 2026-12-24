@@ -69,10 +69,10 @@ router.get("/players", async (_req, res) => {
   } catch (e) { fail(res, e); }
 });
 
-// Texts stay off for a player added here: only the player can consent (they tick the box in Settings or text START).
+// Only an explicit confirmation of player consent enables scheduling texts.
 router.post("/players", async (req, res) => {
   try {
-    res.status(201).json(await createAccount({ username: req.body.username, pin: req.body.pin, phoneNumber: req.body.phoneNumber }));
+    res.status(201).json(await createAccount({ username: req.body.username, pin: req.body.pin, phoneNumber: req.body.phoneNumber, smsOptIn: req.body.smsOptIn === true }));
   } catch (e) { fail(res, e); }
 });
 
