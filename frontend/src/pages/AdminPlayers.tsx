@@ -14,6 +14,7 @@ export default function AdminPlayers() {
   const [players, setPlayers] = useState<Player[] | null>(null);
   const [name, setName] = useState('');
   const [pin, setPin] = useState('');
+  const [smsOptIn, setSmsOptIn] = useState(false);
   const [phone, setPhone] = useState('');
   const [busy, setBusy] = useState(false);
   const [confirmUid, setConfirmUid] = useState<number | null>(null);
@@ -33,9 +34,9 @@ export default function AdminPlayers() {
     e.preventDefault();
     setBusy(true);
     try {
-      await apiFetch('/api/admin/players', { method: 'POST', body: JSON.stringify({ username: name, pin, phoneNumber: phone }) });
+      await apiFetch('/api/admin/players', { method: 'POST', body: JSON.stringify({ username: name, pin, phoneNumber: phone, smsOptIn }) });
       show(`Added ${name.trim()}`, 'success');
-      setName(''); setPin(''); setPhone('');
+      setName(''); setPin(''); setPhone(''); setSmsOptIn(false);
       await load();
     } catch (err) { show(err instanceof Error ? err.message : 'Could not add the player', 'error'); }
     finally { setBusy(false); }
@@ -92,12 +93,20 @@ export default function AdminPlayers() {
         <h2 style={{ fontSize: 17, fontWeight: 700, marginBottom: 4 }}>Add a player</h2>
         <p style={{ fontSize: 13, color: 'var(--gray-500)', marginBottom: 14 }}>
           No group code needed. Tell the player their username and PIN so they can sign in.
-          Texts stay off until the player turns them on in Settings, or texts START to the group number.
         </p>
         <form onSubmit={add}>
-          <LabeledInput label="Username" value={name} onChange={setName} maxLength={30} required autoComplete="off" />
+          <LabeledInput label="Username" value={name} onChange={value => { setName(value); setSmsOptIn(false); }} maxLength={30} required autoComplete="off" />
           <LabeledInput label="4-digit PIN" value={pin} onChange={setPin} numeric maxLength={4} required autoComplete="off" />
-          <LabeledInput label="Mobile phone number" value={phone} onChange={setPhone} numeric maxLength={15} required autoComplete="off" />
+          <LabeledInput label="Mobile phone number" value={phone} onChange={value => { setPhone(value); setSmsOptIn(false); }} numeric maxLength={15} required autoComplete="off" />
+          <label style={{ display: 'flex', gap: 12, alignItems: 'flex-start', cursor: 'pointer', margin: '12px 0 18px', lineHeight: 1.4 }}>
+            <input type="checkbox" checked={smsOptIn} disabled={busy} onChange={e => setSmsOptIn(e.target.checked)}
+              style={{ width: 22, height: 22, flexShrink: 0, marginTop: 2, accentColor: 'var(--green)' }} />
+            <span>
+              <strong>Enable scheduling texts</strong>
+              <span style={{ display: 'block', fontSize: 14 }}>I confirm this player agreed to receive recurring BARn Boys scheduling texts and reminders at this number.</span>
+              <small style={{ display: 'block', marginTop: 4 }}>Message frequency varies. Message and data rates may apply. Reply STOP to opt out. Daily recaps are separate.</small>
+            </span>
+          </label>
           <button type="submit" className="btn btn-primary btn-block" style={{ minHeight: 44, justifyContent: 'center' }} disabled={busy || !name.trim() || pin.length !== 4 || phone.length < 10}>Add player</button>
         </form>
       </section>
