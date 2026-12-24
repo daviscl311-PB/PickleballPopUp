@@ -72,7 +72,8 @@ router.get("/players", async (_req, res) => {
 // Only an explicit confirmation of player consent enables scheduling texts.
 router.post("/players", async (req, res) => {
   try {
-    res.status(201).json(await createAccount({ username: req.body.username, pin: req.body.pin, phoneNumber: req.body.phoneNumber, smsOptIn: req.body.smsOptIn === true }));
+    res.status(201).json(await createAccount({ username: req.body.username, pin: req.body.pin, phoneNumber: req.body.phoneNumber, smsOptIn: req.body.smsOptIn === true,
+      recapConfirmedBy: req.body.recapOptIn === true ? req.user.uid : null }));
   } catch (e) { fail(res, e); }
 });
 
