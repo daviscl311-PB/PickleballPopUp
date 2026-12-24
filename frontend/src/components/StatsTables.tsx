@@ -16,7 +16,7 @@ export function shortDate(t: string): string {
   return new Date(t).toLocaleDateString('en-US', { month: 'numeric', day: 'numeric', year: '2-digit' });
 }
 
-export function GameResultsTable({ games, onEdit }: { games: ReportGame[]; onEdit?: (game: ReportGame) => void }) {
+export function GameResultsTable({ games, onEdit, durations }: { games: ReportGame[]; durations?: string[] | undefined; onEdit?: (game: ReportGame) => void }) {
   return (
     <div className="report-block">
       <div className="report-scroll">
@@ -24,17 +24,19 @@ export function GameResultsTable({ games, onEdit }: { games: ReportGame[]; onEdi
           <thead>
             <tr>
               <th scope="col">#</th><th scope="col" title="Team 1 serves first">Team 1 (serves)</th><th scope="col">S1</th><th scope="col">S2</th><th scope="col">Team 2</th>
+              <th scope="col" title="Elapsed game time in minutes and seconds">Time</th>
               {onEdit && <th scope="col" className="no-print"><span className="sr-only">Edit</span></th>}
             </tr>
           </thead>
           <tbody>
-            {games.map(g => (
+            {games.map((g, i) => (
               <tr key={g.sgid} className={g.kind ? `row-${g.kind}` : undefined}>
                 <td className="num-left">{g.n}</td>
                 <td>{team(g.team1)}</td>
                 <td>{g.s1}</td>
                 <td>{g.s2}</td>
                 <td>{team(g.team2)}</td>
+                <td style={{fontVariantNumeric:'tabular-nums',whiteSpace:'nowrap'}}>{durations?.[i] ?? '—'}</td>
                 {onEdit && (
                   <td className="no-print">
                     <button className="report-edit" onClick={() => onEdit(g)} aria-label={`Correct score of game ${g.n}`}>Edit</button>
