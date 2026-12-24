@@ -255,12 +255,11 @@ export default function EventDetail() {
   const remoteLink = <Link className="btn btn-secondary" to="?remote=1">Court Remote</Link>;
 
   // Fullscreen live-game view takes over completely while a game is running —
-  // no roster, no chat, no stats, per the sponsor's "only display the timer" spec.
   if (activeSubGame) {
     return (
       <>
         <div style={{position:"fixed",top:12,left:12,zIndex:1001}}>{remoteLink}</div>
-        <LiveGameTimer subGame={activeSubGame} eventId={id!} apiFetch={apiFetch} onEndGame={isAdmin ? () => setScoringSubGame(activeSubGame) : undefined} isAdmin={isAdmin} />
+        <LiveGameTimer players={players} games={subGames} subGame={activeSubGame} eventId={id!} apiFetch={apiFetch} onEndGame={isAdmin ? () => setScoringSubGame(activeSubGame) : undefined} isAdmin={isAdmin} />
         {scoringSubGame && (
           <ScoreEntryModal
             subGame={scoringSubGame}
