@@ -10,7 +10,7 @@ export function project(names:string[],played:Match[],history:Game[],eventId:num
   const games=played.slice()
   // Rebuild from the full event, including games involving a departed player.
   // Each projected game updates these same counters without changing the event.
-  const usage=new Map(roster.map(n=>[n,{played:0,wait:0,run:0,served:0}]))
+  const usage=new Map(roster.map(n=>[n,{played:0,wait:0,run:0,balance:0,lastSide:0,sideRun:0}]))
   const partnerships=new Map<string,number>(),opponents=new Map<string,number>()
   const key=(a:string,b:string)=>JSON.stringify([a,b].sort())
   const increment=(map:Map<string,number>,k:string)=>map.set(k,(map.get(k)??0)+1)
@@ -19,7 +19,13 @@ export function project(names:string[],played:Match[],history:Game[],eventId:num
     for(const [name,u] of usage){
       if(on.has(name)){u.played++;u.run++;u.wait=0}
       else{u.wait++;u.run=0}
-      if(g.team1.includes(name))u.served++
+      // Rest turns leave the last court side and streak intact.
+      if(on.has(name)){
+        const side=g.team1.includes(name)?1:-1
+        u.balance+=side
+        u.sideRun=u.lastSide===side?u.sideRun+1:1
+        u.lastSide=side
+      }
     }
     for(const t of [g.team1,g.team2])if(t.length===2)increment(partnerships,key(t[0],t[1]))
     for(const a of g.team1)for(const b of g.team2)increment(opponents,key(a,b))
@@ -28,17 +34,38 @@ export function project(names:string[],played:Match[],history:Game[],eventId:num
   function best(four:string[]){
     const previous=games[games.length-1]
     const strength=(t:string[])=>t.reduce((s,n)=>s+rating(n),0)/2
-    const served=(t:string[])=>t.reduce((s,n)=>s+usage.get(n)!.served,0)
+    // Compare individual serving minus receiving starts, even after roster changes.
+    function sideCost(team:string[],side:number){
+      return team.reduce((total,n)=>{
+        const u=usage.get(n)!
+        const repeat=u.lastSide===side?u.sideRun:0
+        return total+7*side*Math.max(-4,Math.min(4,u.balance))+
+          (repeat>=2?30:repeat*3)
+      },0)
+    }
     const repeats=(t:string[])=>partnerships.get(key(t[0],t[1]))??0
     const consecutive=(t:string[])=>previous&&[previous.team1,previous.team2].some(side=>t.every(n=>side.includes(n)))?1:0
-    return four.slice(1).map(b=>{
+    return four.slice(1).flatMap(b=>{
       const team1=[four[0],b],team2=four.filter(n=>!team1.includes(n))
       const gap=Math.abs(strength(team1)-strength(team2))
       const rivals=team1.reduce((s,a)=>s+team2.reduce((v,b)=>v+(opponents.get(key(a,b))??0),0),0)
       const cost=gap+60*(repeats(team1)+repeats(team2))+12*rivals+
         100*(consecutive(team1)+consecutive(team2))
-      return served(team1)>served(team2)?{team1:team2,team2:team1,cost}:{team1,team2,cost}
-    }).sort((a,b)=>a.cost-b.cost)[0]
+      return [orient(team1,team2),orient(team2,team1)]
+      function orient(first:string[],second:string[]){
+        const streaks=seats({team1:first,team2:second}).map(n=>{
+          const u=usage.get(n)!
+          return u.lastSide===(first.includes(n)?1:-1)?u.sideRun+1:1
+        })
+        return {team1:first,team2:second,cost:cost+sideCost(first,1)+sideCost(second,-1),
+          longest:Math.max(3,...streaks),extended:streaks.filter(x=>x>3).length}
+      }
+    }).sort(compareMatches)[0]
+  }
+  // Avoid a fourth consecutive start on one side whenever the rest queue allows.
+  type Choice={longest:number;extended:number;cost:number}
+  function compareMatches(a:Choice,b:Choice){
+    return a.longest-b.longest||a.extended-b.extended||a.cost-b.cost
   }
   function next(){
     // Longest wait first. Never sit twice if everyone waiting can fit.
@@ -59,7 +86,7 @@ export function project(names:string[],played:Match[],history:Game[],eventId:num
       if(group.length===4)return [best(group)]
       return pool.slice(start).flatMap((n,i)=>fill([...group,n],start+i+1))
     }
-    return fill(required,0).sort((a,b)=>a.cost-b.cost)[0]
+    return fill(required,0).sort(compareMatches)[0]
   }
   return Array.from({length:6},()=>{
     const {team1,team2}=next()

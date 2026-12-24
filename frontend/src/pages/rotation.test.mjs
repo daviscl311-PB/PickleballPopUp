@@ -56,3 +56,25 @@ test('changing rosters from 16 down to four honor the queue and preserve project
  }
  assert.deepEqual(project(players.slice(0,3),games,[],1),[])
 })
+
+test('side streaks survive rest turns and departures',()=>{
+ const games=Array.from({length:3},()=>[
+   {team1:['A','B'],team2:['C','D']},
+   {team1:['E','F'],team2:['G','H']}
+ ]).flat()
+ const next=project(names.slice(0,4),games,[],1)[0]
+ assert.deepEqual([...next.team1].sort(),['C','D'])
+})
+test('balanced sides and consistent previews through six-player rotations',()=>{
+ const games=[]
+ for(let i=0;i<36;i++){
+   const [game,preview]=project(names,games,[],1)
+   games.push(game)
+   assert.deepEqual(project(names,games,[],1)[0],preview)
+ }
+ for(const n of names){
+   const sides=games.map(g=>g.team1.includes(n)?'S':g.team2.includes(n)?'R':'').join('')
+   assert.doesNotMatch(sides,/SSSS|RRRR/)
+   assert.equal(sides.split('S').length-1,12)
+ }
+})
