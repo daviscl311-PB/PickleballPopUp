@@ -65,7 +65,7 @@ export default function ProjectedLineup({players,games,id,live,canRun,reload}:{
     </div>
     {warning&&<p role="alert">{warning}</p>}
     {edit?<div>
-      <p style={{marginTop:10}}>Keep everyone still playing checked. Uncheck anyone who left. Completed games, scores and BAR stay on record.</p>
+      <p style={{marginTop:10}}>Keep everyone still playing checked. Uncheck anyone who left. The next lineup uses all completed games, including previous partners, opponents and rest turns. Scores and BAR stay on record.</p>
       {edit.roster.map(n=><label key={n} style={{display:'flex',alignItems:'center',gap:12,minHeight:46,borderBottom:'1px solid var(--line)'}}>
         <input type="checkbox" style={{width:22,height:22}} disabled={busy} checked={!edit.out.includes(n)} onChange={()=>setEdit({...edit,out:edit.out.includes(n)?edit.out.filter(v=>v!==n):[...edit.out,n]})}/>{n}
       </label>)}
@@ -77,7 +77,19 @@ export default function ProjectedLineup({players,games,id,live,canRun,reload}:{
     </div>:<>
     {!!away.length&&<p style={{marginTop:8}}>Out for now · {away.join(', ')}{canRun?' · Use Reset lineup to bring someone back.':''}</p>}
     {names.length<4?<p>Waiting for four active players to project doubles.</p>:<>
-    <p style={{fontSize:14,marginTop:6}}>{names.length===6?'Play two, sit one. Follow the order to keep the rotation.':names.length===4?'All four play each game.':'Court time rotates evenly. Play two, sit one requires six players.'} {data?'Teams use past doubles results and favor new partners.':' '}</p>
+    <p style={{fontSize:14,marginTop:6}}>{names.length===6?'Play two, sit one. Follow the order to keep the rotation.':names.length===4?'All four play each game.':'Longest wait first, then rotate starts and breaks.'} {data?'Teams balance skill and favor new partners and opponents.':' '}</p>
+    {!!games.length&&<details style={{marginTop:10}}>
+      <summary style={{cursor:'pointer',fontWeight:600,padding:'6px 0'}}>Rotation history · {games.length} games</summary>
+      {names.map(name=>{
+        const played=games.map(g=>g.team1.includes(name)||g.team2.includes(name))
+        const last=played[played.length-1]
+        const run=played.length-1-played.lastIndexOf(!last)
+        return <div key={name} style={{display:'flex',gap:8,justifyContent:'space-between',padding:'7px 0',borderBottom:'1px solid var(--line)',fontSize:14}}>
+          <strong>{name}</strong><span>{played.filter(Boolean).length} played · {last?'Played':'Sat'} last {run}</span>
+        </div>
+      })}
+      <small>Based on completed games. Time away also counts as sitting out.</small>
+    </details>}
     {!live&&<p style={{fontSize:14}}>Start the session to launch a matchup.</p>}
     {error&&<p>Using rotation only. <button className="btn btn-secondary btn-sm" onClick={refetch}>Retry ratings</button></p>}
     {!data&&!error?<p>Balancing teams…</p>:<>

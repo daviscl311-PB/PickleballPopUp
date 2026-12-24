@@ -24,3 +24,35 @@ test('other roster sizes spread starts evenly',()=>{
  for(const name of ns)assert.equal(games.filter(g=>seats(g).includes(name)).length,8)
  }
 })
+test('seven down to six keeps every returning sitter even when a starter left',()=>{
+ const games=[{team1:['A','G'],team2:['B','C']}]
+ const rows=project(names,games,[],1)
+ for(const n of 'DEF')assert.ok(seats(rows[0]).includes(n))
+ for(const r of rows)assert.ok(!seats(r).includes('G'))
+ assert.equal(games.length,1)
+})
+test('five left: return the sitter and rest the player on the longest run',()=>{
+ const games=['ABCF','ABDE','ACDE','ABCD'].map(s=>({team1:[s[0],s[1]],team2:[s[2],s[3]]}))
+ assert.deepEqual(project(names.slice(0,5),games,[],1)[0].rest,['A'])
+})
+test('departures do not erase partnerships; all four rotate partners',()=>{
+ const prior=[{team1:['A','B'],team2:['E','F']}]
+ const rows=project(names.slice(0,4),prior,[],1)
+ assert.ok(![rows[0].team1,rows[0].team2].some(t=>t.includes('A')&&t.includes('B')))
+ assert.equal(new Set(rows.slice(0,3).map(r=>[r.team1,r.team2].find(t=>t.includes('A')).find(x=>x!=='A'))).size,3)
+})
+test('changing rosters from 16 down to four honor the queue and preserve projections',()=>{
+ const games=[],players='ABCDEFGHIJKLMNOP'.split('')
+ for(let n=16;n>=4;n--){
+  const active=players.slice(0,n)
+  const rows=project(active,games,[],1)
+  for(const row of rows){
+   const on=seats(row)
+   assert.equal(new Set(on).size,4)
+   const wait=p=>games.slice().reverse().findIndex(g=>seats(g).includes(p))<0?games.length:games.slice().reverse().findIndex(g=>seats(g).includes(p))
+   for(const a of on)for(const b of row.rest)assert.ok(wait(a)>=wait(b))
+   games.push(row)
+  }
+ }
+ assert.deepEqual(project(players.slice(0,3),games,[],1),[])
+})
