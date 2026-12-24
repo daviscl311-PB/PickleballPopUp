@@ -86,7 +86,7 @@ function timedResults(games: Report['games'], timers: SubGame[]) {
       if (ms) p.count++;
       players.set(name, p);
     }
-    return { n: i + 1, ms, score: game.s1 + '–' + game.s2 };
+    return { n: i + 1, ms, left: game.team1.join(' & '), right: game.team2.join(' & '), score: game.s1 + '–' + game.s2 };
   });
   const times = rows.map(r => r.ms).filter(Boolean);
   const total = times.reduce((a, b) => a + b, 0);
@@ -103,6 +103,9 @@ function GameTimes({ report }: { report: Report }) {
   if (!data) return null;
   const { rows, count, total, shortest, longest, labels, players } = timedResults(report.games, data);
   if (!count) return <p>No recorded game times for this session.</p>;
+  const ranked = rows.filter(r => r.ms).sort((a,b) => b.ms - a.ms);
+  // Include every game tied at the third displayed time.
+  const cutoff = Math.floor((ranked[2]?.ms ?? 0) / 1000);
   return <section style={{fontVariantNumeric:'tabular-nums', marginBottom:24}}>
     <h2 className="report-heading">Game times</h2>
     <p style={{fontSize:13,marginBottom:12}}>{count} of {rows.length} timed · Minutes:seconds from start to score entry. Untimed games excluded.</p>
@@ -113,18 +116,30 @@ function GameTimes({ report }: { report: Report }) {
           <strong style={{fontSize:21}}>{clock(Number(ms))}</strong> <small>{tag}</small>
         </div>)}
     </div>
-    <h3 style={{fontSize:15,margin:'16px 0 6px'}}>Time on court</h3>
-    {[['Player','Timed','Total','Avg.'], ...players.map(([name,p]) => [name,String(p.count),p.count ? clock(p.total) : '—',p.count ? clock(p.total/p.count) : '—'])].map((cells,i) =>
-      <div key={i} style={{display:'grid',gridTemplateColumns:'minmax(0,1fr) 48px 67px 57px',fontSize:14,fontWeight:i?400:700,padding:'7px 0',borderBottom:'1px solid #aaa5'}}>
-        {cells.map((cell,j) => <span key={j} style={{textAlign:j?'right':'left',overflowWrap:'anywhere'}}>{cell}</span>)}
+    <h3 style={{fontSize:15,margin:'16px 0 4px'}}>Longest games</h3>
+    {ranked.filter(r => Math.floor(r.ms/1000) >= cutoff).map(r =>
+      <div key={r.n} style={{padding:'8px 0',borderBottom:'1px solid #aaa5',fontSize:14}}>
+        <div style={{display:'flex',justifyContent:'space-between',marginBottom:4}}>
+          <span>Game {r.n}</span><strong>{clock(r.ms)}</strong>
+        </div>
+        <div style={{display:'grid',gridTemplateColumns:'1fr auto 1fr',gap:8,alignItems:'center',overflowWrap:'anywhere'}}>
+          <span>{r.left}</span><strong>{r.score}</strong><span style={{textAlign:'right'}}>{r.right}</span>
+        </div>
       </div>)}
     <details style={{marginTop:14}}>
       <summary style={{cursor:'pointer',fontWeight:600}}>Game-by-game times</summary>
       {rows.map(r => <div key={r.n} style={{display:'grid',gridTemplateColumns:'32px 42px 1fr 62px',alignItems:'center',fontSize:13,padding:'6px 0'}}>
+        <span style={{gridColumn:'1 / -1',overflowWrap:'anywhere'}}>{r.left} vs. {r.right}</span>
         <span>#{r.n}</span><span>{r.score}</span>
         <span style={{background:'#a0bcb635',borderRadius:6}}><span style={{display:'block',width:r.ms/longest*100+'%',height:10,borderRadius:6,background:'#147568'}} /></span>
         <span style={{textAlign:'right'}}>{r.ms ? clock(r.ms) : 'Untimed'}</span>
       </div>)}
     </details>
+    <h3 style={{fontSize:15,margin:'16px 0 6px'}}>Time on court</h3>
+    {[['Player','Timed','Total','Avg.'], ...players.map(([name,p]) => [name,String(p.count),p.count ? clock(p.total) : '—',p.count ? clock(p.total/p.count) : '—'])].map((cells,i) =>
+      <div key={i} style={{display:'grid',gridTemplateColumns:'minmax(0,1fr) 48px 67px 57px',fontSize:14,fontWeight:i?400:700,padding:'7px 0',borderBottom:'1px solid #aaa5'}}>
+        {cells.map((cell,j) => <span key={j} style={{textAlign:j?'right':'left',overflowWrap:'anywhere'}}>{cell}</span>)}
+      </div>)}
+
   </section>;
 }
