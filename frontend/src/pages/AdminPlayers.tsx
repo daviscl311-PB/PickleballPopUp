@@ -34,7 +34,7 @@ export default function AdminPlayers() {
     e.preventDefault();
     setBusy(true);
     try {
-      await apiFetch('/api/admin/players', { method: 'POST', body: JSON.stringify({ username: name, pin, phoneNumber: phone, smsOptIn }) });
+      await apiFetch('/api/admin/players', { method: 'POST', body: JSON.stringify({ username: name, pin, phoneNumber: phone, smsOptIn, recapOptIn: smsOptIn }) });
       show(`Added ${name.trim()}`, 'success');
       setName(''); setPin(''); setPhone(''); setSmsOptIn(false);
       await load();
@@ -102,9 +102,9 @@ export default function AdminPlayers() {
             <input type="checkbox" checked={smsOptIn} disabled={busy} onChange={e => setSmsOptIn(e.target.checked)}
               style={{ width: 22, height: 22, flexShrink: 0, marginTop: 2, accentColor: 'var(--green)' }} />
             <span>
-              <strong>Enable scheduling texts</strong>
-              <span style={{ display: 'block', fontSize: 14 }}>I confirm this player agreed to receive recurring BARn Boys scheduling texts and reminders at this number.</span>
-              <small style={{ display: 'block', marginTop: 4 }}>Message frequency varies. Message and data rates may apply. Reply STOP to opt out. Daily recaps are separate.</small>
+              <strong>Enable scheduling and daily recap texts</strong>
+              <span style={{ display: 'block', fontSize: 14 }}>I confirm this player agreed to receive recurring BARn Boys scheduling messages, reminders and daily recaps at this number.</span>
+              <small style={{ display: 'block', marginTop: 4 }}>Message frequency varies. Message and data rates may apply. Reply STOP to opt out.</small>
             </span>
           </label>
           <button type="submit" className="btn btn-primary btn-block" style={{ minHeight: 44, justifyContent: 'center' }} disabled={busy || !name.trim() || pin.length !== 4 || phone.length < 10}>Add player</button>
