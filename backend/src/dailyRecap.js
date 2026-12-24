@@ -217,13 +217,22 @@ function columnFacts(games, timers, stats) {
     const fast=timed.filter(g=>g.time===shortest&&!longest.includes(g));
     if(fast.length)lines.push('Shortest',...fast.map(line));
   }
-  return {players,results,awards,lines};
+  const shutoutGames=results.filter(g=>/^0–|–0$/.test(g.score)).map(g=>g.game);
+  return {players,results,awards,lines,shutoutGames};
 }
 
 function assembleColumn(story,clockNote,comments,facts){
-  const sections=[story];
+  const sections=[facts.results.length+' games · '+facts.players.length+' players · '+facts.shutoutGames.length+' shutout'+(facts.shutoutGames.length===1?'':'s'),story];
   if(facts.lines.length)sections.push(['⏱ The story behind the clock',...facts.lines,clockNote].filter(Boolean).join('\n'));
   if(facts.awards.length)sections.push(['🏆 Unofficial awards',...facts.awards.map((a,i)=>{
+    if(a.startsWith('Pickle Jar — ')){
+      const ids=facts.shutoutGames;
+      if(ids.length===1){
+        const g=facts.results[ids[0]-1];
+        return a+' — Game '+g.game+', '+g.score+'. '+(g.ms?'They had '+g.time+' to come up with a point.':'The scoreboard could have used a second opinion.');
+      }
+      return a+' — Shutouts in games '+ids.join(', ')+'.';
+    }
     const comment=comments[i];
     return a+(typeof comment==='string'&&comment.trim()?' — '+fitWriting(comment,100):'');
   })].join('\n\n'));
@@ -297,7 +306,7 @@ async function writeDay(view,notes='',target='',tone='friendly',previous=''){
       text:{format:{type:'json_schema',name:'recap',strict:true,schema:{
         type:'object',additionalProperties:false,required:keys,properties:Object.fromEntries(keys.map(k=>[k,k==='awardComments'?{type:'array',items:{type:'string'}}:{type:'string'}]))
       }}},
-      instructions:`Write The BARn Burner for friends who play pickleball together in Fairhope. Sound like a local sports columnist who knows the group, with the dry delivery of a British golf commentator. Give the day a plot. Open with a sharp, specific contrast, follow two or three surprising threads through the actual games and give the rest of the group a quick mention. Avoid generic filler, clichés and roll calls. Earn every joke with a fact. Use a mock-serious callback or absurd administrative consequence as the payoff. Never invent events, quotations, motives, shots or stats. Editor notes are the only extra source of anecdotes. Respect exclusions in your prose. Keep editorial directions private. Never recycle previous lines.
+      instructions:`Write The BARn Burner for friends who play pickleball together in Fairhope. Write plain, conversational American English. Use paddle, never racket. Sound like a local sports columnist who knows the group, with the dry delivery of a British golf commentator. Give the day a plot. Open with a sharp, specific contrast, follow two or three surprising threads through the actual games and give the rest of the group a quick mention. Avoid generic filler, clichés and roll calls. Earn every joke with a fact. Build to one sharp callback in the roast. No stock jokes about paperwork, zoning, municipal services, ledgers or committees. Make it sound like a friend telling the guys what happened over lunch. A good joke could only have happened to this player today. Look for patterns across the longest games and their scores. Leave shutouts to the automatic Pickle Jar award. A doubles shutout is one game with two losing players. Never count player awards as games. Never invent events, quotations, motives, shots or stats. Editor notes are the only extra source of anecdotes. Respect exclusions in your prose. Keep editorial directions private. Never recycle previous lines.
 Return plain text JSON fields. headline: punchy newspaper headline up to 55 characters. sub: short verified score line up to 90. quip: witty cover caption up to 90. summary: 2–4 short paragraphs separated by blank lines, max 1050 characters. Include the day's BAR leader, score and rank if available. Distinguish BAR from win rate. clockNote: up to 280 characters of funny commentary on a real timing pattern, e.g. a shutout that took longer than a close game. Empty if untimed. Times are minutes:seconds. Untimed games count for results only. awardComments: array of one dry, original one-liner under 90 characters per supplied award in order. The app prints the award titles, winners, reasons, times and matchups separately. Do not repeat those lists or add headings in the prose. roast: up to 480 characters, name the target if supplied, otherwise pick the best comic angle. Give the stat, build the joke, land a final punchline. Friendly means gentle and encouraging, normal means pointed locker-room banter, hard means merciless about their game. Only tease play. No personal attacks. scene: vivid cartoon direction under 300 characters based on the joke with the featured players named on their shirts.`,
       input:JSON.stringify({date:view.date,games:view.gameCount,...view.column,notes,target,tone,previous})})
   });
