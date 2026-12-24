@@ -13,7 +13,7 @@ const { parts, venueTz } = require('./tz');
 
 async function finishedGames(where, params) {
   const { rows } = await db.query(`
-    SELECT sg.SGID AS sgid, sg.GID AS gid, sg.Team1Score AS s1, sg.Team2Score AS s2, sgp.Team AS team, u.Username AS username, u.UID AS uid
+    SELECT sg.SGID AS sgid, sg.StartedAt AS started, sg.EndedAt AS ended, sg.GID AS gid, sg.Team1Score AS s1, sg.Team2Score AS s2, sgp.Team AS team, u.Username AS username, u.UID AS uid
     FROM SubGames sg
     JOIN Games g ON g.GID = sg.GID
     JOIN SubGamePlayers sgp ON sgp.SGID = sg.SGID
@@ -21,13 +21,15 @@ async function finishedGames(where, params) {
     WHERE sg.Status = 'completed' AND ${where}
     ORDER BY g.GameTime, g.GID, sg.CreatedAt, sg.SGID, sgp.Seat NULLS LAST, u.Username
   `, params);
-  const ids = new Map(), games = new Map();
+  const timers = new Map(), ids = new Map(), games = new Map();
   for (const r of rows) {
+    const ms=r.started && r.ended ? new Date(r.ended)-new Date(r.started) : 0;
+    if(ms>0)timers.set(r.sgid,ms);
     ids.set(r.username, r.uid);
     if (!games.has(r.sgid)) games.set(r.sgid, { sgid: r.sgid, gid: r.gid, s1: r.s1, s2: r.s2, team1: [], team2: [] });
     games.get(r.sgid)[r.team === 1 ? "team1" : "team2"].push(r.username);
   }
-  return { ids, games: [...games.values()].filter(g => g.team1.length && g.team2.length && Number.isInteger(g.s1) && Number.isInteger(g.s2) && g.s1 !== g.s2) };
+  return { timers, ids, games: [...games.values()].filter(g => g.team1.length && g.team2.length && Number.isInteger(g.s1) && Number.isInteger(g.s2) && g.s1 !== g.s2) };
 }
 
 function highlights(stats,games,date){
@@ -172,14 +174,72 @@ function dayBar(games, date) {
     };
 }
 
+// Keep timing separate from the score fingerprint used by locked editions.
+function columnFacts(games, timers, stats) {
+  const clock=ms=>Math.floor(ms/60000)+':'+String(Math.floor(ms/1000)%60).padStart(2,'0');
+  const results=games.map((g,i)=>{
+    const ms=timers.get(g.sgid)||0;
+    return {game:i+1,ms,time:ms?clock(ms):'untimed',team1:g.team1,team2:g.team2,score:g.s1+'–'+g.s2,
+      winners:g.s1>g.s2?g.team1:g.team2};
+  });
+  const timed=results.filter(g=>g.ms).sort((a,b)=>b.ms-a.ms);
+  const longest=timed.filter(g=>Math.floor(g.ms/1000)>=Math.floor((timed[2]?.ms||0)/1000));
+  const total=list=>list.reduce((sum,g)=>sum+g.ms,0);
+  const players=stats.map(p=>{
+    const played=g=>g.team1.includes(p.player)||g.team2.includes(p.player);
+    const marathons=longest.filter(played);
+    const court=total(timed.filter(played));
+    return {...p,closeW:games.filter(g=>Math.abs(g.s1-g.s2)<=3&&(g.s1>g.s2?g.team1:g.team2).includes(p.player)).length,court:Math.floor(court/1000),courtTime:clock(court),longGames:marathons.length,
+      longTime:clock(total(marathons)),longWins:marathons.filter(g=>g.winners.includes(p.player)).length,
+      pickles:results.filter(g=>played(g)&&!g.winners.includes(p.player)&&/^0–|–0$/.test(g.score)).length};
+  });
+  const awards=[];
+  function award(title,metric,why){
+    const high=Math.max(...players.map(metric));
+    if(!Number.isFinite(high)||high<=0)return;
+    const winners=players.filter(p=>metric(p)===high);
+    awards.push(title+' — '+winners.map(p=>p.player+' ('+why(p)+')').join(', '));
+  }
+  award('King of the Court',p=>p.w/(p.w+p.l),p=>'best win rate, '+p.w+'–'+p.l);
+  award('BAR Champion',p=>p.barRank===1?1:0,p=>'#1 BAR, '+p.bar);
+  award('Iron Lung',p=>p.court,p=>p.courtTime+' on court, most recorded time');
+  if(longest.length>=3 && timed.length>longest.length)
+    award('Time Bandit',p=>p.longGames,p=>p.longGames+' of the '+longest.length+' longest, '+p.longTime+' combined');
+  award('Ice in His Veins',p=>p.closeW,p=>p.closeW+' close wins, most within 3 points');
+  award('Pickle Jar',p=>p.pickles,p=>p.pickles+' shutout '+(p.pickles===1?'loss':'losses')+', most today');
+  const lines=[];
+  if(timed.length){
+    const sum=total(timed);
+    lines.push(timed.length+' of '+games.length+' timed · '+clock(sum)+' total · '+clock(sum/timed.length)+' average (min:sec)');
+    const line=g=>'Game '+g.game+' · '+g.time+' · '+g.team1.join(' & ')+' '+g.score+' '+g.team2.join(' & ');
+    lines.push('Longest games',...longest.map(line));
+    const shortest=timed[timed.length-1].time;
+    const fast=timed.filter(g=>g.time===shortest&&!longest.includes(g));
+    if(fast.length)lines.push('Shortest',...fast.map(line));
+  }
+  return {players,results,awards,lines};
+}
+
+function assembleColumn(story,clockNote,comments,facts){
+  const sections=[story];
+  if(facts.lines.length)sections.push(['⏱ The story behind the clock',...facts.lines,clockNote].filter(Boolean).join('\n'));
+  if(facts.awards.length)sections.push(['🏆 Unofficial awards',...facts.awards.map((a,i)=>{
+    const comment=comments[i];
+    return a+(typeof comment==='string'&&comment.trim()?' — '+fitWriting(comment,100):'');
+  })].join('\n\n'));
+  return sections.join('\n\n');
+}
+
 async function report(date){
-  const {ids,games}=await finishedGames("(g.GameTime AT TIME ZONE 'UTC' AT TIME ZONE $1)::date = $2",[venueTz(),date]);
+  const {ids,games,timers}=await finishedGames("(g.GameTime AT TIME ZONE 'UTC' AT TIME ZONE $1)::date = $2",[venueTz(),date]);
   const ratings=dayBar(games.map(g=>({day:date,leftside:g.team1,rightside:g.team2,a:g.s1,b:g.s2})),date).qualified;
   const stats=playerStats(games).map(p=>{
     const row=ratings.find(r=>r.name===p.player);
     return {...p,bar:row?.score??null,barRank:row?.rank??null};
   });
-  return {ids,games,view:{date,gameCount:games.length,stats,...highlights(stats,games,date)}};
+  const view={date,gameCount:games.length,stats,...highlights(stats,games,date)};
+  Object.defineProperty(view,'column',{value:columnFacts(games,timers,stats)});
+  return {ids,games,view};
 }
 
 async function init(){
@@ -229,16 +289,17 @@ function fitWriting(text,n){
   return sentence?.[1]||prefix.replace(/[\ud800-\udbff]$/,'')+'…';
 }
 async function writeDay(view,notes='',target='',tone='friendly',previous=''){
-  const keys=['headline','sub','quip','summary','roast','scene'];
+  const keys=['headline','sub','quip','summary','roast','scene','clockNote','awardComments'];
   const response=await fetch('https://api.openai.com/v1/responses',{
     method:'POST',signal:AbortSignal.timeout(55000),
     headers:{Authorization:'Bearer '+process.env.OPENAI_API_KEY,'Content-Type':'application/json'},
-    body:JSON.stringify({model:process.env.RECAP_MODEL||'gpt-5.4-mini',store:false,max_output_tokens:2600,
+    body:JSON.stringify({model:process.env.RECAP_MODEL||'gpt-5.4-mini',store:false,max_output_tokens:4000,
       text:{format:{type:'json_schema',name:'recap',strict:true,schema:{
-        type:'object',additionalProperties:false,required:keys,properties:Object.fromEntries(keys.map(k=>[k,{type:'string'}]))
+        type:'object',additionalProperties:false,required:keys,properties:Object.fromEntries(keys.map(k=>[k,k==='awardComments'?{type:'array',items:{type:'string'}}:{type:'string'}]))
       }}},
-      instructions:`Write a BARn Boys pickleball column in the voice of a deadpan British golf commentator. Return only JSON strings headline (max 55 characters), sub (score line max 90 characters), quip (illustration caption max 90 characters), summary (max 600 characters), roast (max 330 characters) and scene (a vivid cartoon art direction max 300 characters). Use exact supplied numbers and first names. No invented plays. Use the editor's notes for standout events and directions. Respect requests to leave someone out. Never repeat private instructions. Find a fresh joke specific to the supplied facts. For hard tone, name the selected player and mercilessly roast their pickleball performance with an exact stat and punchline. For friendly tone keep it positive. Tease only play. No personal attacks. Avoid recycling previous lines. In scene, name the featured players explicitly, giving each one a visible jersey bearing their name. Do not request blank shirts.`,
-      input:'Return the recap as JSON. '+JSON.stringify({date:view.date,games:view.gameCount,players:view.stats.map(({player,w,l,diff,pf,pa,closeW,closeL,streak})=>({player,w,l,diff,pf,pa,closeW,closeL,streak})),notes,target,tone,previous})})
+      instructions:`Write The BARn Burner for friends who play pickleball together in Fairhope. Sound like a local sports columnist who knows the group, with the dry delivery of a British golf commentator. Give the day a plot. Open with a sharp, specific contrast, follow two or three surprising threads through the actual games and give the rest of the group a quick mention. Avoid generic filler, clichés and roll calls. Earn every joke with a fact. Use a mock-serious callback or absurd administrative consequence as the payoff. Never invent events, quotations, motives, shots or stats. Editor notes are the only extra source of anecdotes. Respect exclusions in your prose. Keep editorial directions private. Never recycle previous lines.
+Return plain text JSON fields. headline: punchy newspaper headline up to 55 characters. sub: short verified score line up to 90. quip: witty cover caption up to 90. summary: 2–4 short paragraphs separated by blank lines, max 1050 characters. Include the day's BAR leader, score and rank if available. Distinguish BAR from win rate. clockNote: up to 280 characters of funny commentary on a real timing pattern, e.g. a shutout that took longer than a close game. Empty if untimed. Times are minutes:seconds. Untimed games count for results only. awardComments: array of one dry, original one-liner under 90 characters per supplied award in order. The app prints the award titles, winners, reasons, times and matchups separately. Do not repeat those lists or add headings in the prose. roast: up to 480 characters, name the target if supplied, otherwise pick the best comic angle. Give the stat, build the joke, land a final punchline. Friendly means gentle and encouraging, normal means pointed locker-room banter, hard means merciless about their game. Only tease play. No personal attacks. scene: vivid cartoon direction under 300 characters based on the joke with the featured players named on their shirts.`,
+      input:JSON.stringify({date:view.date,games:view.gameCount,...view.column,notes,target,tone,previous})})
   });
   if(!response.ok){
     const info=(await response.json().catch(()=>({}))).error;
@@ -249,10 +310,12 @@ async function writeDay(view,notes='',target='',tone='friendly',previous=''){
   if(result.status==='incomplete')throw Error('Incomplete writing');
   const raw=JSON.parse(result.output?.flatMap(x=>x.content||[]).find(x=>x.type==='output_text')?.text||'{}');
   const out={};
-  for(const [key,n] of Object.entries({headline:65,sub:110,quip:110,summary:850,roast:600,scene:350})){
+  for(const [key,n] of Object.entries({headline:65,sub:110,quip:110,summary:1150,roast:600,scene:350})){
     if(typeof raw[key]!=='string'||!raw[key].trim())throw Error('Invalid writing '+key);
     out[key]=fitWriting(raw[key],n);
   }
+  out.summary=assembleColumn(out.summary,fitWriting(raw.clockNote||'',320),raw.awardComments||[],view.column);
+  if(out.summary.length>6000)out.summary=assembleColumn(fitWriting(raw.summary,750),'',[],view.column);
   return out;
 }
 function draft(view){
@@ -272,7 +335,7 @@ async function prepare(date,create){
   }
   const {rows:[review]}=await db.query('SELECT * FROM RecapReview WHERE day=$1',[date]);
   view.roast='';
-  if(review?.scores===scores && review.state==='approved'){view.roast=review.copy.roast;view.summary=review.copy.summary||'';}
+  if(review?.scores===scores && review.state==='approved'){view.roast=review.copy.roast;view.summary=review.copy.summary||'';if(view.summary.includes('🏆 Unofficial awards')){view.awards=[];view.headline=review.copy.headline;}}
   return {view,ids,review,scores};
 }
 // Keep private image jobs short-lived and bound to the requesting admin.
@@ -368,7 +431,7 @@ async function desk(req,res,date,action){
     if(!c||!Number.isInteger(c.which)||c.which<0||c.which>7||Object.entries({headline:65,sub:110,quip:110,roast:600}).some(([k,n])=>typeof c[k]!=='string'||c[k].length>n)||!c.headline.trim())
       return res.status(400).json({error:'Check the headline and caption lengths.'});
     r.copy={manual:true,extraIds:extras.map(p=>p.uid),headline:c.headline,sub:c.sub,quip:c.quip,roast:c.roast,which:c.which};
-    for(const [key,n] of Object.entries({summary:850,notes:500,scene:350,target:80})){
+    for(const [key,n] of Object.entries({summary:6000,notes:500,scene:350,target:80})){
       if(typeof c[key]==='string')r.copy[key]=c[key].slice(0,n);
     }
     if(c.art && typeof c.art==='string' && c.art.length<90000 && /^data:image\/jpeg;base64,/.test(c.art))r.copy.art=c.art;
@@ -601,7 +664,7 @@ async function writeQueuedDraft(){
     const {review,view,scores}=await prepare(day,true);
     if(!view.stats.length||review?.state!=='draft'||review.scores!==scores)return finish('closed');
     if(review.copy.manual)return finish('edited');
-    const text=await writeDay(view,'Write a playful roast about the leader using a verified stat. Avoid piling on anyone with a rough day. Make the scene match the joke.',view.stats[0].player,'normal');
+    const text=await writeDay(view,'Spread the jokes around and pick the best story of the day.','','normal');
     const copy={...draft(view),...text};
     const {rows}=await db.query(`UPDATE RecapReview SET copy=$3,version=version+1
       WHERE day=$1 AND version=$2 AND state='draft' AND scores=$4 AND EXISTS
