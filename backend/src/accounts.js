@@ -26,7 +26,7 @@ class AccountError extends Error {
 
 // Checks the details and inserts the account. Throws AccountError (400 bad details, 409 already taken).
 // Texts start off unless smsOptIn is true: only the player may turn them on (carrier consent rule).
-async function createAccount({ username, pin, phoneNumber, smsOptIn = false }) {
+async function createAccount({ username, pin, phoneNumber, smsOptIn = false, recapConfirmedBy = null }) {
   const name = cleanUsername(username);
   const phone = normalizePhoneNumber(phoneNumber);
   if (!name) throw new AccountError(400, "Username must be 1 to 30 characters");
@@ -37,10 +37,13 @@ async function createAccount({ username, pin, phoneNumber, smsOptIn = false }) {
   if ((await db.query("SELECT 1 FROM Users WHERE PhoneNumber = $1", [phone])).rows.length) throw new AccountError(409, "That phone number is already used by another account");
   if ((await db.query("SELECT 1 FROM Users WHERE LOWER(Username) = LOWER($1)", [name])).rows.length) throw new AccountError(409, "Username already exists");
   const optIn = smsOptIn === true;
+  const admin = optIn && Number.isSafeInteger(recapConfirmedBy) && recapConfirmedBy > 0 ? recapConfirmedBy : null;
   const { rows } = await db.query(
-    `INSERT INTO Users (Username, PinHash, PhoneNumber, SmsOptIn, SmsOptedInAt)
-     VALUES ($1, $2, $3, $4, CASE WHEN $4 THEN NOW() ELSE NULL END) RETURNING UID, Username`,
-    [name, await bcrypt.hash(String(pin), 12), phone, optIn]
+    `INSERT INTO Users (Username, PinHash, PhoneNumber, SmsOptIn, SmsOptedInAt, DailyRecapPhone, RecapConfirmedBy, RecapConfirmedAt)
+     VALUES ($1, $2, $3, $4, CASE WHEN $4 THEN NOW() ELSE NULL END,
+       $6::text, $5::integer,
+       CASE WHEN $5::integer IS NOT NULL THEN NOW() END) RETURNING UID, Username`,
+    [name, await bcrypt.hash(String(pin), 12), phone, optIn, admin, admin ? phone : null]
   );
   return { uid: rows[0].uid, username: rows[0].username };
 }
