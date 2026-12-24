@@ -125,21 +125,18 @@ export default function CourtRemote({id,user,games,request,exit}:Props){
 type Auth={access_token:string,refresh_token:string,until:number}
 function Spotify({id,user}:{id:string,user:string}){
   const key='court.spotify.'+user, redirect=location.origin+'/api/games/spotify/callback'
-  const [client,setClient]=useState(()=>localStorage.getItem('court.client')||'')
+  const client='b6a3368e94eb4dd7976522faab1c0aa2'
   const [ready,setReady]=useState(()=>!!sessionStorage.getItem(key))
   const [message,setMessage]=useState('')
   const [busy,setBusy]=useState(false)
-  const [open,setOpen]=useState(false)
-  const clientId=()=>localStorage.getItem('court.client')||''
   async function login(){
     try{
       const verifier=crypto.randomUUID().split('-').join('')+crypto.randomUUID().split('-').join('')
       const challenge=await crypto.subtle.digest('SHA-256',new TextEncoder().encode(verifier))
       const state=id+'.'+crypto.randomUUID().split('-').join('')
       sessionStorage.setItem(key+'.pending',JSON.stringify({state,verifier}))
-      localStorage.setItem('court.client',client.trim())
       location.assign('https://accounts.spotify.com/authorize?'+new URLSearchParams({
-        response_type:'code',client_id:client.trim(),redirect_uri:redirect,state,
+        response_type:'code',client_id:client,redirect_uri:redirect,state,
         scope:'user-read-playback-state user-modify-playback-state',code_challenge_method:'S256',
         code_challenge:btoa(String.fromCharCode(...new Uint8Array(challenge))).split('+').join('-').split('/').join('_').split('=').join('')
       }))
@@ -149,7 +146,7 @@ function Spotify({id,user}:{id:string,user:string}){
     sessionStorage.removeItem(key);sessionStorage.removeItem(key+'.pending');setReady(false);setMessage('')
   }
   async function token(params:Record<string,string>):Promise<Auth>{
-    const res=await fetch('https://accounts.spotify.com/api/token',{method:'POST',body:new URLSearchParams({...params,client_id:clientId()})})
+    const res=await fetch('https://accounts.spotify.com/api/token',{method:'POST',body:new URLSearchParams({...params,client_id:client})})
     if(!res.ok){disconnect();throw Error('Check the Spotify client ID and redirect URI, then connect again.')}
     const data=await res.json()
     const auth={access_token:data.access_token,refresh_token:data.refresh_token||params.refresh_token,until:Date.now()+data.expires_in*1000}
@@ -195,12 +192,9 @@ function Spotify({id,user}:{id:string,user:string}){
   }
   return <div>
     <div className="row"><b style={{color:'#65ec96'}}>Spotify</b>
-    {ready?<button disabled={busy} onClick={disconnect}>Disconnect</button>:<button disabled={busy} onClick={()=>setOpen(!open)}>{busy?'Connecting…':open?'Close':'Connect Spotify'}</button>}</div>
+    {ready?<button disabled={busy} onClick={disconnect}>Disconnect</button>:<button disabled={busy} onClick={login}>{busy?'Connecting…':'Connect Spotify'}</button>}</div>
     {ready?<div className="music">{[['previous','Prev'],['play','Play'],['pause','Pause'],['next','Next'],['-','Vol−'],['+','Vol+']].map(([c,label])=><button key={c} disabled={busy} onClick={()=>control(c)}>{label}</button>)}</div>
-    :open&&<div><p>Start Spotify Premium on this phone or speaker. Register this exact redirect URI in the <a href="https://developer.spotify.com/dashboard" target="_blank" rel="noreferrer">Spotify dashboard</a>.</p>
-    <p>{redirect}</p><label>Public client ID<input autoComplete="off" value={client} onChange={e=>setClient(e.target.value.trim())}/></label>
-    <small>Never enter a client secret. Controls use your active Spotify device for this tab.</small>
-    <p><button disabled={busy||!/^[a-z0-9]{32}$/i.test(client)} onClick={login}>Authorize Spotify</button></p></div>}
+    :<small>Start Spotify Premium on this phone or speaker, then connect to control playback.</small>}
     {message&&<p role="status">{message}</p>}
   </div>
 }
