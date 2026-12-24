@@ -416,7 +416,7 @@ function RecapDesk(){
             {dirty&&<button className="btn btn-secondary" disabled={busy} onClick={()=>run('save')}>Save private draft</button>}
             {busy&&<p role="status">Working on your draft…</p>}
             <div style={{...stack,lineHeight:1.5}}>
-              <strong>{copy.headline}</strong><p>{copy.summary||data.headline}</p>
+              <strong>{copy.headline}</strong><p style={{whiteSpace:"pre-wrap"}}>{copy.summary||data.headline}</p>
               {copy.roast&&<div style={{paddingLeft:14,borderLeft:'3px solid var(--yellow)'}}><strong>Roast of the day</strong><p>{copy.roast}</p></div>}
               <small>Cover lines · {copy.sub} {copy.quip}</small>
             </div>
@@ -431,7 +431,7 @@ function RecapDesk(){
         </div>
 
                 <details><summary style={{cursor:'pointer'}}>Edit the summary, roast and headline</summary><div style={{...stack,marginTop:12}}>
-        <label>Daily summary<textarea className="settings-input" style={{width:'100%',height:100}} maxLength={850} value={copy.summary||''} onChange={e=>change({summary:e.target.value})}/></label>
+        <label>Daily summary<textarea className="settings-input" style={{width:'100%',height:320}} maxLength={6000} value={copy.summary||''} onChange={e=>change({summary:e.target.value})}/></label>
         {(['headline','sub','quip','roast'] as const).map((key,i)=><label key={key}>{['Cover headline','Score line','Cover caption','Roast · leave blank to omit'][i]}
           <textarea className="settings-input" style={{width:'100%',height:i===3?90:58}} maxLength={[65,110,110,600][i]} value={copy[key]} onChange={e=>change({[key]:e.target.value})}/></label>)}
 
@@ -497,7 +497,7 @@ function RecapDesk(){
             <h2>Send to {data.players.length} {data.players.length===1?'subscriber':'subscribers'}</h2>
             <p>{data.players.join(', ')}</p>
             <small>{date} · {data.mediaStatus} · Review code {data.reviewCode}</small>
-            <details><summary style={{cursor:'pointer'}}>Review approved recap</summary><p>{copy.summary}</p><p>{copy.roast}</p>
+            <details><summary style={{cursor:'pointer'}}>Review approved recap</summary><p style={{whiteSpace:"pre-wrap"}}>{copy.summary}</p><p>{copy.roast}</p>
               <img src={data.image} alt="Approved cover" style={{width:'100%',maxWidth:450}}/></details>
             {!confirm?<><div style={row}>
               <button className="btn btn-primary" disabled={busy||!data.players.length} onClick={()=>setConfirm('send')}>Send now</button>
@@ -588,7 +588,7 @@ function RecapDesk(){
         </div>
 
                 <details><summary style={{cursor:'pointer'}}>Edit text by hand</summary><div style={{...stack,marginTop:12}}>
-        <label>Daily summary<textarea className="settings-input" style={{width:'100%',height:100}} maxLength={850} value={copy.summary||''} onChange={e=>change({summary:e.target.value})}/></label>
+        <label>Daily summary<textarea className="settings-input" style={{width:'100%',height:320}} maxLength={6000} value={copy.summary||''} onChange={e=>change({summary:e.target.value})}/></label>
         {(['headline','sub','quip','roast'] as const).map((key,i)=><label key={key}>{['Cover headline','Score line','Cover caption','Roast · leave blank to omit'][i]}
           <textarea className="settings-input" style={{width:'100%',height:i===3?90:58}} maxLength={[65,110,110,600][i]} value={copy[key]} onChange={e=>change({[key]:e.target.value})}/></label>)}
 
