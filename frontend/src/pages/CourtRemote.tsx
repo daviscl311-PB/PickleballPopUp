@@ -1,7 +1,7 @@
 import {useEffect,useRef,useState} from 'react';
 
 type Game={sgid:number|string,status?:string,startedat?:string|null,team1:string[],team2:string[]}
-type Mark={marker:string,sgid:number,kind:string,tapped:number,video:number|null,mine:boolean,removed?:boolean}
+type Mark={player?:string|null,marker:string,sgid:number,kind:string,tapped:number,video:number|null,mine:boolean,removed?:boolean}
 type Props={id:string,user:string,games:Game[],request:<T>(path:string,opts?:RequestInit)=>Promise<T>,exit:()=>void}
 const kinds=['Body Bag','Net Cord','Outburst','Great Rally','Winner','Replay']
 const colors=['#ff9476','#c5f572','#ffcb65','#8ee8db','#a3cbff','#d5bbff']
@@ -19,9 +19,14 @@ const style=`
 #court button,#court input{background:#233a3c;border:0;border-radius:12px;padding:9px 12px;font:700 16px system-ui;color:white;min-height:46px;touch-action:manipulation;cursor:pointer}
 #court button:active{transform:scale(.95);filter:brightness(1.24)}
 #court button:disabled{opacity:.48}
+#court .teams{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:8px}
+#court .teams div{display:grid;gap:6px;min-width:0}
+#court .teams button{padding:7px 4px;min-height:49px;font-size:19px;overflow-wrap:anywhere;border:2px solid #8ee8db}
+#court .teams div+div button{border-color:#d5bbff}
+#court button[aria-pressed=true]{background:#fff;color:#102426;border-color:#fff;box-shadow:inset 0 0 0 3px #fff}
 #court .pad{display:grid;grid-template-columns:repeat(2,1fr);gap:9px}
-#court .pad button{color:#102426;min-height:clamp(84px,14dvh,160px);font-size:clamp(18px,5vw,25px);line-height:1.1;user-select:none}
-#court .pad b{display:block;font-size:clamp(32px,5.6dvh,54px)}
+#court .pad button{color:#102426;min-height:clamp(69px,10.7dvh,130px);font-size:clamp(18px,5vw,25px);line-height:1.1;user-select:none}
+#court .pad b{display:block;font-size:clamp(25px,4.2dvh,45px)}
 #court strong{font-size:24px;color:#c5f572}
 #court small{color:#c2d4d5;font-size:14px}
 #court details{border-top:1px solid #355254;padding:10px 0}
@@ -44,6 +49,12 @@ export default function CourtRemote({id,user,games,request,exit}:Props){
   const [origin,setOrigin]=useState<number|null>(()=>stored(key+'.video',null))
   const [seconds,setSeconds]=useState('0')
   const active=games.find(g=>g.status==='in_progress')
+  const [pick,setPick]=useState<{game:string,player:string|null}|null>(null)
+  const gameKey=JSON.stringify([active?.sgid,active?.team1,active?.team2])
+  const selected=pick?.game===gameKey?pick:null
+  function choose(player:string|null){
+    setPick(selected?.player===player?null:{game:gameKey,player})
+  }
   const gameNo=(n:number)=>games.findIndex(g=>Number(g.sgid)===n)+1
   const elapsed=(m:Mark)=>clock(m.tapped-Date.parse(games.find(g=>Number(g.sgid)===m.sgid)?.startedat||'')||0)
   function persist(q:Mark[]){
@@ -84,10 +95,11 @@ export default function CourtRemote({id,user,games,request,exit}:Props){
   const marks=[...new Map([...saved,...pending].map(m=>[m.marker,m])).values()].filter(m=>!m.removed).sort((a,b)=>b.tapped-a.tapped)
   const current=marks.filter(m=>m.sgid===Number(active?.sgid))
   function add(kind:string){
-    if(!active)return
+    if(!active||!selected)return
     if(origin!==null&&Date.now()-origin>86400000)align(null)
     const time=Date.now()
-    const m={marker:crypto.randomUUID(),kind,sgid:Number(active.sgid),tapped:Math.round(time+delta.current),mine:true,video:origin===null||time-origin>86400000?null:Math.max(0,time-origin),removed:false}
+    const m={player:selected.player,marker:crypto.randomUUID(),kind,sgid:Number(active.sgid),tapped:Math.round(time+delta.current),mine:true,video:origin===null||time-origin>86400000?null:Math.max(0,time-origin),removed:false}
+    setPick(null)
     persist([...queue.current,m]);navigator.vibrate?.(35);void refresh()
   }
   function undo(m:Mark){
@@ -98,17 +110,26 @@ export default function CourtRemote({id,user,games,request,exit}:Props){
     try{localStorage.setItem(key+'.video',JSON.stringify(value))}catch{warn('Video sync will reset on reload.')}
   }
   function download(){
-    const csv=['Game,Game ID,Event,UTC,Game elapsed,Video elapsed,Video milliseconds,Sync',...marks.slice().reverse().map(m=>[gameNo(m.sgid),m.sgid,m.kind,new Date(m.tapped).toISOString(),elapsed(m),m.video===null?'':clock(m.video),m.video??'',pending.some(p=>p.marker===m.marker)?'Pending':'Saved'].join(','))].join('\r\n')
+    const csvName=(s:string)=>'"'+(/^[\s]*[=+@-]/.test(s)?"'":'')+s.replace(/"/g,'""')+'"'
+    const csv=['Game,Game ID,Player,Event,UTC,Game elapsed,Video elapsed,Video milliseconds,Sync',...marks.slice().reverse().map(m=>[gameNo(m.sgid),m.sgid,csvName(m.player??""),m.kind,new Date(m.tapped).toISOString(),elapsed(m),m.video===null?'':clock(m.video),m.video??'',pending.some(p=>p.marker===m.marker)?'Pending':'Saved'].join(','))].join('\r\n')
     const a=document.createElement('a');a.href=URL.createObjectURL(new Blob([csv],{type:'text/csv'}));a.download='Court-'+id+'.csv';a.click();setTimeout(()=>URL.revokeObjectURL(a.href),30000)
   }
   const last=current[0]
   return <div id="court"><style>{style}</style><section>
     <div className="row"><button onClick={exit}>‹ Event</button><b>Court Remote</b><strong>{active?.startedat?clock(now+delta.current-Date.parse(active.startedat)):'—'}</strong></div>
-    <div className="row"><small>{active?'Game '+gameNo(Number(active.sgid))+' · '+active.team1.join(' & ')+' vs '+active.team2.join(' & '):'Waiting for a game to start'}</small>
+    <div className="row"><small>{active?'Game '+gameNo(Number(active.sgid)):'Waiting for a game to start'}</small>
     <small>{sync}{pending.length?' · '+pending.length+' pending':''}</small></div>
     {warning&&<b role="alert">{warning}</b>}
-    <div className="pad">{kinds.map((k,n)=><button key={k} disabled={!active} style={{background:colors[n]}} onClick={()=>add(k)}>{k}<b>{current.filter(m=>m.kind===k).length}</b></button>)}</div>
-    <div className="row"><span aria-live="polite">{last?last.kind+' · '+(last.video===null?'Game '+elapsed(last):'Video '+clock(last.video)):'Tap a moment to log it'}</span><button disabled={!last?.mine} onClick={()=>undo(last)}>Undo</button></div>
+    {active&&<>
+      <div className="teams">{[active.team1,active.team2].map((team,i)=><div key={i}>
+        <small>TEAM {i?'B':'A'}</small>
+        {team.map(name=><button key={name} aria-pressed={selected?.player===name} onClick={()=>choose(name)}>{name}</button>)}
+      </div>)}</div>
+      <div className="row"><b aria-live="polite">{selected?'2 · '+(selected.player??'Whole game')+' — tap action':'1 · Tap a player'}</b>
+        <button aria-pressed={selected?.player===null} onClick={()=>choose(null)}>Whole game</button></div>
+    </>}
+    <div className="pad">{kinds.map((k,n)=><button key={k} disabled={!active||!selected} style={{background:colors[n]}} onClick={()=>add(k)}>{k}<b>{current.filter(m=>m.kind===k).length}</b></button>)}</div>
+    <div className="row"><span aria-live="polite">{last?(last.player?last.player+' · ':'')+last.kind+' · '+(last.video===null?'Game '+elapsed(last):'Video '+clock(last.video)):'No taps yet'}</span><button disabled={!last?.mine} onClick={()=>undo(last)}>Undo</button></div>
     <Spotify id={id} user={user}/>
     <details><summary>{origin===null?'Sync video clock':'Video '+clock(now-origin)+' · Adjust'}</summary>
     <p>Enter the elapsed seconds on your camera and tap Sync. Use 0 when you start recording. This clock runs across games and applies to future taps only.</p>
@@ -116,8 +137,9 @@ export default function CourtRemote({id,user,games,request,exit}:Props){
     <p>Use the uncut video. Try looking 5 seconds before the tap.</p></details>
     <details><summary>Event log · {marks.length} taps</summary>
     <p>{kinds.map(k=>k+' '+marks.filter(m=>m.kind===k).length).join(' · ')}</p>
+    {[...new Set(marks.map(m=>m.player).filter(Boolean))].map(name=><p key={name}><b>{name}</b> · {kinds.map(k=>[k,marks.filter(m=>m.player===name&&m.kind===k).length] as const).filter(([,n])=>n).map(([k,n])=>k+' '+n).join(' · ')}</p>)}
     <button disabled={!marks.length} onClick={download}>Export CSV</button>
-    {marks.map(m=><p key={m.marker}><b>G{gameNo(m.sgid)} · {m.kind}</b> · {new Date(m.tapped).toLocaleTimeString()}<br/><small>Game {elapsed(m)} {m.video!==null?' · Video '+clock(m.video):''}</small> {m.mine&&<button onClick={()=>{if(confirm('Remove this tap?'))undo(m)}}>Remove</button>}</p>)}
+    {marks.map(m=><p key={m.marker}><b>G{gameNo(m.sgid)} · {m.player?m.player+' · ':''}{m.kind}</b> · {new Date(m.tapped).toLocaleTimeString()}<br/><small>Game {elapsed(m)} {m.video!==null?' · Video '+clock(m.video):''}</small> {m.mine&&<button onClick={()=>{if(confirm('Remove this tap?'))undo(m)}}>Remove</button>}</p>)}
     </details>
   </section></div>
 }
