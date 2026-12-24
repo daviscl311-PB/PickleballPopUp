@@ -42,11 +42,9 @@ export default function SessionReport() {
             <div className="empty-state"><div className="empty-title">No finished games in this session yet</div></div>
           ) : (
             <>
-              <GameResultsTable
-                games={data.games}
+              <TimedResults key={data.gid} report={data}
                 onEdit={isAdmin ? g => setFixing({ sgid: g.sgid, team1: g.team1, team2: g.team2, team1score: g.s1, team2score: g.s2, createdat: '' }) : undefined}
               />
-              <GameTimes key={data.gid} report={data} />
               <h2 className="report-heading">Player Stats</h2>
               <PlayerStatsTable rows={data.stats} highlight={username} />
               {username?<SessionBpr key={JSON.stringify(data.games)} id={data.gid}/>:<Link to="/login">Sign in for daily BAR</Link>}
@@ -97,11 +95,18 @@ function timedResults(games: Report['games'], timers: SubGame[]) {
     players: Array.from(players).sort((a,b) => b[1].total - a[1].total) };
 }
 
-function GameTimes({ report }: { report: Report }) {
+function TimedResults({ report, onEdit }: { report: Report; onEdit?: (game: Report['games'][number]) => void }) {
   const { data, error, refetch } = useApi<SubGame[]>('/api/games/' + report.gid + '/subgames');
-  if (error) return <button onClick={() => refetch()}>Retry loading game times</button>;
-  if (!data) return null;
-  const { rows, count, total, shortest, longest, labels, players } = timedResults(report.games, data);
+  const times = data ? timedResults(report.games, data) : null;
+  const durations = times?.rows.map(r => r.ms ? clock(r.ms) : 'Untimed');
+  return <>
+    <GameResultsTable games={report.games} onEdit={onEdit} durations={durations} />
+    {error ? <button onClick={() => refetch()}>Retry loading game times</button> : times && <GameTimes times={times} />}
+  </>;
+}
+
+function GameTimes({ times }: { times: ReturnType<typeof timedResults> }) {
+  const { rows, count, total, shortest, longest, labels, players } = times;
   if (!count) return <p>No recorded game times for this session.</p>;
   const ranked = rows.filter(r => r.ms).sort((a,b) => b.ms - a.ms);
   // Include every game tied at the third displayed time.
