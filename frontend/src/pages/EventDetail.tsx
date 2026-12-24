@@ -1,6 +1,7 @@
+import CourtRemote from './CourtRemote';
 import ProjectedLineup from './ProjectedLineup';
 import { useState, useEffect, FormEvent } from 'react';
-import { useParams, useNavigate, Link } from 'react-router-dom';
+import { useParams, useLocation, useNavigate, Link } from 'react-router-dom';
 import { useAuth } from '../context/AuthContext';
 import { useNotification } from '../hooks/useApi';
 import type { Game, Player, ChatMessage, SubGame } from '../types';
@@ -99,6 +100,7 @@ export default function EventDetail() {
   const { id } = useParams<{ id: string }>();
   const { username, isAdmin, apiFetch } = useAuth();
   const navigate = useNavigate();
+  const route = useLocation();
   const { show, Notification } = useNotification();
 
   const [event, setEvent] = useState<Game | null>(null);
@@ -248,11 +250,16 @@ export default function EventDetail() {
       }, 0) / timedGames.length
     : null;
 
+  if(new URLSearchParams(route.search).get('remote')==='1')
+    return <CourtRemote key={id} id={id!} games={subGames} user={username || ''} request={apiFetch} exit={()=>navigate(route.pathname,{replace:true})} />;
+  const remoteLink = <Link className="btn btn-secondary" to="?remote=1">Court Remote</Link>;
+
   // Fullscreen live-game view takes over completely while a game is running —
   // no roster, no chat, no stats, per the sponsor's "only display the timer" spec.
   if (activeSubGame) {
     return (
       <>
+        <div style={{position:"fixed",top:12,left:12,zIndex:1001}}>{remoteLink}</div>
         <LiveGameTimer subGame={activeSubGame} eventId={id!} apiFetch={apiFetch} onEndGame={isAdmin ? () => setScoringSubGame(activeSubGame) : undefined} isAdmin={isAdmin} />
         {scoringSubGame && (
           <ScoreEntryModal
@@ -274,6 +281,7 @@ export default function EventDetail() {
         <ArrowLeft size={14} /> Back to Events
       </button>
 
+      <div style={{marginBottom:14}}>{remoteLink}</div>
       {/* Header */}
       <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'flex-start', marginBottom: 20 }}>
         <div>
