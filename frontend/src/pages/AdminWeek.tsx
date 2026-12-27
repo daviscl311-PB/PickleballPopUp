@@ -18,8 +18,9 @@ const shift = (ymd: string, n: number) => new Date(Date.UTC(+ymd.slice(0, 4), +y
 const dayDate = (week: string, d: number) => new Date(`${shift(week, d - 1)}T12:00:00Z`).toLocaleDateString('en-US', { month: 'short', day: 'numeric', timeZone: 'UTC' });
 const hhmm = (iso: string) => new Date(iso).toLocaleTimeString('en-GB', { hour: '2-digit', minute: '2-digit', hour12: false });
 const t12 = (hhmm: string) => { const [h, m] = hhmm.split(':').map(Number); return `${h % 12 || 12}:${String(m).padStart(2, '0')} ${h < 12 ? 'AM' : 'PM'}`; };
-const stampDate = (iso: string) => new Date(iso).toLocaleString([], { weekday: 'short', month: 'short', day: 'numeric', hour: 'numeric', minute: '2-digit' });
-const stamp = (iso: string) => new Date(iso).toLocaleString([], { weekday: 'short', hour: 'numeric', minute: '2-digit' });
+const central = { timeZone: 'America/Chicago', timeZoneName: 'short', hour: 'numeric', minute: '2-digit' } as const;
+const stampDate = (iso: string) => new Date(iso).toLocaleString('en-US', { ...central, weekday: 'long', month: 'short', day: 'numeric' });
+const stamp = (iso: string) => new Date(iso).toLocaleString('en-US', { ...central, weekday: 'short' });
 
 const WEEKDAYS = ['Sunday', 'Monday', 'Tuesday', 'Wednesday', 'Thursday', 'Friday', 'Saturday'];
 
@@ -145,7 +146,13 @@ export default function AdminWeek() {
 
       <section className="card" style={{...card,borderLeft:'4px solid var(--green)'}}>
         <h2 style={{fontSize:19}}>Remind players who haven’t replied</h2>
-        <p style={{fontSize:14,margin:'8px 0'}}>{!poll?'Send the weekly question first.':closed?'Replies closed '+stampDate(poll.cutoffat)+'. Choose an open week to send reminders.':
+        <div style={{ margin: '10px 0', padding: '8px 12px', background: 'var(--green-light)', color: 'var(--green-dark)' }}>
+          <div style={{ fontSize: 14 }}>{poll ? 'Replies are late after' : 'Usual reply cutoff'}</div>
+          <strong>{poll
+            ? <time dateTime={poll.cutoffat}>{stampDate(poll.cutoffat)}</time>
+            : `${WEEKDAYS[Number(week.settings.cutoff_day)]} at ${t12(week.settings.cutoff_time)} Central`}</strong>
+        </div>
+        <p style={{fontSize:14,margin:'8px 0'}}>{!poll?'The exact deadline is set when you send the weekly question.':closed?'Reminders are closed. Late replies still count.':
           waiting.length?'Awaiting a reply ('+waiting.length+'): '+waiting.map(p=>p.username).join(', '):'Everyone eligible has replied.'}</p>
         {!closed&&poll&&<p style={{fontSize:13}}>Only players with texts enabled. Any reply, including “None”, removes a player from this list. {nudgeNote}</p>}
         {reminder&&!closed&&waiting.length>0?<div style={{display:'grid',gap:8,marginTop:12}}>
@@ -167,7 +174,7 @@ export default function AdminWeek() {
       <section className="card" style={card}>
         <h2 style={{ fontSize: 17, fontWeight: 700, marginBottom: 4 }}>1. Ask who can play</h2>
         <p style={{ fontSize: 13, color: 'var(--gray-500)', marginBottom: 12 }}>
-          {week.poll ? `Sent ${stamp(week.poll.sentat)}. Replies count until ${stamp(week.poll.cutoffat)}; later ones show as late.` : 'Not sent yet. Players reply with days like M T W Th F, or None.'}
+          {week.poll ? `Sent ${stamp(week.poll.sentat)}. Replies after ${stampDate(week.poll.cutoffat)} still count and are marked late.` : 'Not sent yet. Players reply with days like M T W Th F, or None.'}
         </p>
         {btn(week.poll ? 'Already sent' : 'Send the weekly question now', () => act('/api/admin/week/blast', 'POST', { weekStart }, r => r.alreadySent ? 'Already sent for this week' : `Sent to ${r.sent} players`), !!week.poll, true)}
         <label style={{ display: 'flex', alignItems: 'center', gap: 10, minHeight: 44, marginTop: 8, cursor: 'pointer' }}>
