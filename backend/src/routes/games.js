@@ -116,8 +116,7 @@ async function finishedGames(where, params, includeUncounted = false) {
 }
 
 // One chronological feed for all analytics. Keep phone, account and attendance data out.
-router.get('/analytics',requireUser,async(req,res)=>{
-  try{
+async function analyticsGames(){
     const {rows}=await db.query(`
       SELECT g.gid, to_char(g.gametime AT TIME ZONE 'UTC' AT TIME ZONE $1,'YYYY-MM-DD') AS day,
         sg.n,
@@ -132,7 +131,11 @@ router.get('/analytics',requireUser,async(req,res)=>{
       WHERE sg.status='completed'
       GROUP BY g.gid,g.gametime,sg.n,sg.sgid,sg.createdat,sg.team1score,sg.team2score
       ORDER BY g.gametime,g.gid,sg.createdat,sg.sgid`,[venueTz()]);
-    res.set('Cache-Control','private, no-store').json({today:parts().ymd,games:rows});
+    return rows;
+}
+router.get('/analytics',requireUser,async(req,res)=>{
+  try{
+    res.set('Cache-Control','private, no-store').json({today:parts().ymd,games:await analyticsGames()});
   }catch(e){console.error(e);res.status(500).json({error:'Could not load player analytics'});}
 });
 
@@ -298,16 +301,19 @@ router.post('/:id/rotation',hostOrAdmin,async(req,res)=>{
   }catch(e){res.status(e.lineupStatus||500).json({error:e.lineupStatus?e.message:'Could not update rotation. Please retry.'})}
 });
 
-router.get("/:id/players", async (req, res) => {
-  try {
+async function eventRoster(id) {
     await ensureRotation();
     const { rows } = await db.query(`
       SELECT Users.Username, EXISTS(SELECT 1 FROM RotationBreaks b WHERE b.gid=GamePlayers.gid AND b.uid=GamePlayers.uid) AS away
       FROM GamePlayers
       JOIN Users ON GamePlayers.UID = Users.UID
       WHERE GamePlayers.GID = $1 AND GamePlayers.Status IN ('joined', 'selected')
-    `, [req.params.id]);
-    res.json(rows);
+    `, [id]);
+    return rows;
+}
+router.get("/:id/players", async (req, res) => {
+  try {
+    res.json(await eventRoster(req.params.id));
   } catch (e) {
     console.error(e);
     res.status(500).json({ error: "Server error" });
@@ -315,8 +321,7 @@ router.get("/:id/players", async (req, res) => {
 });
 
 /* GET SUB-GAMES FOR EVENT */
-router.get("/:id/subgames", async (req, res) => {
-  try {
+async function eventGames(id) {
     const { rows } = await db.query(`
       SELECT 
         SubGames.SGID as sgid,
@@ -334,7 +339,7 @@ router.get("/:id/subgames", async (req, res) => {
       JOIN Users ON sgp.UID = Users.UID
       WHERE SubGames.GID = $1
       ORDER BY SubGames.CreatedAt, SubGames.SGID, sgp.Seat NULLS LAST, Users.Username
-    `, [req.params.id]);
+    `, [id]);
 
     const grouped = {};
     rows.forEach((row) => {
@@ -357,10 +362,44 @@ router.get("/:id/subgames", async (req, res) => {
       if (row.team === 2) grouped[key].team2.push(row.username);
     });
 
-    res.json(Object.values(grouped).sort((a, b) => a.createdat - b.createdat || a.sgid - b.sgid));
+    return Object.values(grouped).sort((a, b) => a.createdat - b.createdat || a.sgid - b.sgid);
+}
+router.get("/:id/subgames", async (req, res) => {
+  try {
+    res.json(await eventGames(req.params.id));
   } catch (e) {
     console.error(e);
     res.status(500).json({ error: "Server error" });
+  }
+});
+
+// Public schedule preview. Run the same rotation as the court without exposing the analytics feed.
+router.get('/:id/projection', async (req, res) => {
+  res.set('Cache-Control', 'no-store');
+  const id = Number(req.params.id);
+  if (!Number.isInteger(id) || id < 1 || id > 2147483647) return res.sendStatus(404);
+  try {
+    const { rows: [event] } = await db.query(`
+      SELECT status FROM games WHERE gid=$1 AND pollweek IS NOT NULL AND pollday IS NOT NULL
+      AND EXISTS (SELECT 1 FROM gameplayers WHERE gid=$1 AND status='selected')`, [id]);
+    if (!event) return res.status(404).json({error:'This day is no longer on the schedule.'});
+    const status = event.status;
+    const empty = {status, offset:0, active:null, rows:[], limited:false};
+    if (status === 'completed') return res.json(empty);
+    const [players, games] = await Promise.all([eventRoster(id), eventGames(id)]);
+    const names = players.filter(p => !p.away).map(p => p.username).sort();
+    const played = games.filter(g => g.status === 'completed' || g.status === 'uncounted');
+    const current = games.find(g => g.status === 'in_progress');
+    const active = current ? {team1:current.team1, team2:current.team2,
+      rest:names.filter(n => !current.team1.includes(n) && !current.team2.includes(n))} : null;
+    const state = {...empty, offset:played.length, active};
+    if (names.length < 4) return res.json(state);
+    const {project} = await import('../../../frontend/src/pages/rotation.ts');
+    const rows = project(names, active ? [...played,active] : played, await analyticsGames(), id, 18);
+    res.json({...state, rows, limited:rows.some(row => row.limited)});
+  } catch (e) {
+    console.error('Schedule preview failed', e.message);
+    res.status(500).json({error:'Could not load the lineup. Please try again.'});
   }
 });
 
