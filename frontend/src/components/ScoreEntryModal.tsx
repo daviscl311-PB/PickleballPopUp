@@ -6,7 +6,7 @@ import { useEscape } from '../hooks/useEscape';
 interface ScoreEntryModalProps {
   subGame: SubGame;
   onClose: () => void;
-  onEnded: () => void;
+  onEnded: (uncounted: boolean) => void;
   apiFetch: <T = unknown>(path: string, options?: RequestInit) => Promise<T>;
   correcting?: boolean; // fix the score of a finished game instead of finishing a live one
 }
@@ -15,6 +15,7 @@ export default function ScoreEntryModal({ subGame, onClose, onEnded, apiFetch, c
   useEscape(onClose);
   const [team1score, setTeam1score] = useState(correcting ? String(subGame.team1score) : '');
   const [team2score, setTeam2score] = useState(correcting ? String(subGame.team2score) : '');
+  const [uncounted, setUncounted] = useState(false);
   const [loading, setLoading] = useState(false);
   const [error, setError] = useState('');
 
@@ -46,15 +47,19 @@ export default function ScoreEntryModal({ subGame, onClose, onEnded, apiFetch, c
 
   const handleSubmit = async (e: FormEvent) => {
     e.preventDefault();
-    if (!team1score || !team2score) { setError('Enter scores for both teams'); return; }
+    if (loading || !valid) return;
+    if ((!team1score || !team2score) && !(uncounted && !team1score && !team2score)) {
+      setError(uncounted ? 'Enter both scores or leave both blank.' : 'Enter scores for both teams');
+      return;
+    }
     setLoading(true);
     setError('');
     try {
-      await apiFetch(`/api/games/subgame/${subGame.sgid}/${correcting ? 'score' : 'end'}`, {
+      await apiFetch(`/api/games/subgame/${subGame.sgid}/${correcting ? 'score' : uncounted ? 'uncounted' : 'end'}`, {
         method: correcting ? 'PUT' : 'POST',
-        body: JSON.stringify({ team1:seats[0],team2:seats[1],original:{team1:subGame.team1,team2:subGame.team2,s1:subGame.team1score,s2:subGame.team2score}, team1score: parseInt(team1score), team2score: parseInt(team2score) }),
+        body: JSON.stringify({ team1:seats[0],team2:seats[1],original:{team1:subGame.team1,team2:subGame.team2,s1:subGame.team1score,s2:subGame.team2score}, team1score: team1score ? Number(team1score) : null, team2score: team2score ? Number(team2score) : null }),
       });
-      onEnded();
+      onEnded(uncounted);
       onClose();
     } catch (err) {
       setError(err instanceof Error ? err.message : 'Failed to record score');
@@ -81,20 +86,30 @@ export default function ScoreEntryModal({ subGame, onClose, onEnded, apiFetch, c
                 <div style={{ fontSize: 12, fontWeight: 700, color: 'var(--green-dark)', marginBottom: 4 }}>TEAM 1 · SERVED FIRST</div>
                 <div style={{ fontSize: 13 }}>{picker(0)}</div>
               </div>
-              <LabeledInput label="Team 1 score" type="number" min={0} max={99} value={team1score} onChange={setTeam1score} required />
+              <LabeledInput label="Team 1 score" type="number" min={0} max={99} value={team1score} onChange={v => { setTeam1score(v); setError(''); }} required={!uncounted} />
             </div>
             <div style={{ display: 'flex', flexDirection: 'column' }}>
               <div style={{ flex: 1, background: 'var(--yellow-light)', borderRadius: 'var(--radius-md)', padding: '10px 12px', marginBottom: 8 }}>
                 <div style={{ fontSize: 12, fontWeight: 700, color: 'var(--yellow-dark)', marginBottom: 4 }}>TEAM 2</div>
                 <div style={{ fontSize: 13 }}>{picker(1)}</div>
               </div>
-              <LabeledInput label="Team 2 score" type="number" min={0} max={99} value={team2score} onChange={setTeam2score} required />
+              <LabeledInput label="Team 2 score" type="number" min={0} max={99} value={team2score} onChange={v => { setTeam2score(v); setError(''); }} required={!uncounted} />
             </div>
           </div>
-          {error && <div style={{ color: 'var(--danger)', fontSize: 13, marginBottom: 10 }}>{error}</div>}
-          <div style={{ display: 'flex', gap: 10, justifyContent: 'flex-end' }}>
+          {!correcting && (
+            <label style={{ display: 'flex', gap: 12, padding: 12, marginBottom: 14, cursor: 'pointer', background: uncounted ? 'var(--yellow-light)' : 'var(--gray-100)' }}>
+              <input type="checkbox" checked={uncounted} disabled={loading}
+                style={{ width: 22, height: 22, flexShrink: 0, accentColor: 'var(--green)' }}
+                onChange={e => { setUncounted(e.target.checked); setError(''); }} />
+              <span><strong>Don’t count this game</strong>
+                <span style={{ display: 'block', fontSize: 13 }}>Keep the rotation. Skip stats, BAR and recaps. Both scores can be blank.</span>
+              </span>
+            </label>
+          )}
+          {error && <div role="alert" style={{ color: 'var(--danger)', fontSize: 13, marginBottom: 10 }}>{error}</div>}
+          <div style={{ display: 'flex', gap: 10, flexWrap: 'wrap', justifyContent: 'flex-end' }}>
             <button type="button" className="btn btn-secondary" onClick={onClose}>Cancel</button>
-            <button type="submit" className="btn btn-primary" disabled={loading||!valid}>{loading ? 'Saving...' : 'Save Score'}</button>
+            <button type="submit" className="btn btn-primary" disabled={loading||!valid}>{loading ? 'Saving...' : uncounted ? 'End without counting' : 'Save Score'}</button>
           </div>
         </form>
       </div>
