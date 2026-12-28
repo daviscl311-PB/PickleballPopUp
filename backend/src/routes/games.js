@@ -592,6 +592,44 @@ router.put("/subgame/:sgid/score", requireAdmin, async (req, res) => {
   }
 });
 
+// Change the official result without reopening the session or replaying its end actions.
+router.put("/:id/subgame/:sgid/count", requireAdmin, async (req, res) => {
+  const { id, sgid } = req.params;
+  const { counted, team1score, team2score, original } = req.body;
+  if (typeof counted !== 'boolean' || !Array.isArray(original?.team1) || !Array.isArray(original?.team2))
+    return res.status(400).json({ error: 'Select a game and confirm its current result.' });
+  if (counted && (![team1score, team2score].every(Number.isInteger) || scoreError(team1score, team2score)))
+    return res.status(400).json({ error: 'Enter two different whole scores from 0 to 99.' });
+
+  try {
+    const result = await db.transaction(async client => {
+      const stale = () => rejectLineup('This game changed. Refresh the event and check the result.', 409);
+      const { rows: [game] } = await client.query(
+        "SELECT sg.* FROM SubGames sg JOIN Games g USING (GID) WHERE sg.GID=$1 AND sg.SGID=$2 AND g.Status='completed' AND sg.Status=$3 FOR UPDATE",
+        [id, sgid, counted ? 'uncounted' : 'completed']);
+      if (!game || game.team1score !== original.s1 || game.team2score !== original.s2) stale();
+
+      const { rows } = await client.query('SELECT Team, Username FROM SubGamePlayers JOIN Users USING (UID) WHERE SGID=$1', [sgid]);
+      const names = side => rows.filter(p => p.team === side).map(p => p.username).sort();
+      if (JSON.stringify([names(1), names(2)]) !== JSON.stringify([[...original.team1].sort(), [...original.team2].sort()])) stale();
+      if (counted && (![1, 2].includes(original.team1.length) || original.team1.length !== original.team2.length))
+        rejectLineup('Both teams need the same number of players.');
+
+      const { rows: [saved] } = await client.query(
+        'UPDATE SubGames SET Status=$2, Team1Score=$3, Team2Score=$4 WHERE SGID=$1 RETURNING SGID, Status, Team1Score, Team2Score',
+        [sgid, counted ? 'completed' : 'uncounted', counted ? team1score : game.team1score, counted ? team2score : game.team2score]);
+      const winner = counted ? (team1score > team2score ? 1 : 2) : null;
+      await client.query('UPDATE SubGamePlayers SET IsWinner=(Team=$2::int) WHERE SGID=$1', [sgid, winner]);
+      return saved;
+    });
+    res.json({ success: true, counted, ...result });
+  } catch (e) {
+    if (e.lineupStatus) return res.status(e.lineupStatus).json({ error: e.message });
+    console.error('Game count update failed', e.message);
+    res.status(500).json({ error: 'Could not update the game. Refresh and try again.' });
+  }
+});
+
 /* END SESSION */
 router.post("/:id/end", hostOrAdmin, async (req, res) => {
   try {
