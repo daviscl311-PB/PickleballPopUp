@@ -5,7 +5,7 @@ import { useParams, useLocation, useNavigate, Link } from 'react-router-dom';
 import { useAuth } from '../context/AuthContext';
 import { useNotification } from '../hooks/useApi';
 import { wasPlayed, type Game, type Player, type ChatMessage, type SubGame } from '../types';
-import { Clock, CheckCircle2, Trophy, Trash2, ArrowLeft, MessageSquare, ChevronDown, ChevronUp, Play, Square } from 'lucide-react';
+import { Clock, CheckCircle2, Trophy, Trash2, ArrowLeft, MessageSquare, ChevronDown, ChevronUp, Play, Square, Users } from 'lucide-react';
 import TeamPickerModal from '../components/TeamPickerModal';
 import ScoreEntryModal from '../components/ScoreEntryModal';
 import LiveGameTimer from '../components/LiveGameTimer';
@@ -312,7 +312,7 @@ export default function EventDetail() {
   const activeSubGame = subGames.find(sg => sg.status === 'in_progress');
   const played = subGames.filter(wasPlayed);
   const completedSubGames = subGames.filter(sg => sg.status === 'completed');
-  const timedGames = completedSubGames.filter(g=>g.startedat && g.endedat);
+  const timedGames = played.filter(g=>g.startedat && g.endedat);
   const avgGameMs = timedGames.length > 0
     ? timedGames.reduce((sum, sg) => {
         if (!sg.startedat || !sg.endedat) return sum;
@@ -346,20 +346,22 @@ export default function EventDetail() {
     <div className="fade-in">
       {Notification}
 
-      <button onClick={() => navigate('/events')} style={{ fontSize: 13, color: 'var(--gray-500)', marginBottom: 16, display: 'flex', alignItems: 'center', gap: 4, background: 'none', border: 'none', cursor: 'pointer' }}>
+      <div style={{display:'flex', justifyContent:'space-between', alignItems:'center', marginBottom:16, flexWrap:'wrap', gap:8}}>
+      <button onClick={() => navigate('/events')} style={{ fontSize: 13, color: 'var(--gray-500)', display: 'flex', alignItems: 'center', gap: 4, background: 'none', border: 'none', cursor: 'pointer' }}>
         <ArrowLeft size={14} /> Back to Events
       </button>
 
-      <div style={{marginBottom:14}}>{remoteLink}</div>
+      {remoteLink}
+      </div>
       {/* Header */}
-      <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'flex-start', marginBottom: 20 }}>
+      <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'flex-start', marginBottom: 20, flexWrap: 'wrap', gap: 10 }}>
         <div>
           <div className="page-title">{location}</div>
           <div style={{ fontSize: 14, color: 'var(--gray-500)', marginTop: 6, display: 'flex', alignItems: 'center', gap: 6 }}><Clock size={14} /> {formatTime(gameTime)}</div>
         </div>
         <div style={{ display: 'flex', gap: 8, flexWrap: 'wrap', justifyContent: 'flex-end', alignItems: 'center' }}>
           {isInProgress && <SessionTimer startedAt={sessionStartedAt} />}
-          <span className={`badge ${isCompleted ? 'badge-gray' : 'badge-green'}`}>{status}</span>
+          <span className={`badge ${isCompleted ? 'badge-gray' : 'badge-green'}`}>{isInProgress ? 'Live' : status}</span>
 
           {isScheduled && !isJoined && <button className="btn btn-primary btn-sm" onClick={handleJoin}>Join</button>}
           {isScheduled && isJoined && !isCreator && <button className="btn btn-danger btn-sm" onClick={handleLeave}>Leave</button>}
@@ -373,8 +375,8 @@ export default function EventDetail() {
 
           {isInProgress && canRun && (
             <>
-              <button className="btn btn-primary btn-sm" onClick={() => setShowTeamPicker(true)} disabled={players.length < 2}>
-                + Start Game
+              <button className="btn btn-secondary btn-sm" aria-haspopup="dialog" onClick={() => setShowTeamPicker(true)} disabled={players.length < 2}>
+                <Users size={16} /> Custom game
               </button>
               <button className="btn btn-secondary btn-sm" onClick={handleEndSession}>
                 <Square size={13} /> {confirmEnd ? 'Tap again to end' : 'End Session'}
@@ -383,6 +385,9 @@ export default function EventDetail() {
           )}
         </div>
       </div>
+
+      {(isScheduled || isInProgress) && new Set(players.map(p=>p.username??p.Username).filter(Boolean)).size>=4 &&
+        <ProjectedLineup id={id!} players={players} games={played} live={isInProgress} canRun={canRun} reload={load}/>}
 
       {/* Roster strip */}
       <div style={{ marginBottom: 20 }}>
@@ -459,7 +464,7 @@ export default function EventDetail() {
             )}
           </div>
           <div className="stat-card">
-            <div className="stat-label">Avg Game Time</div>
+            <div className="stat-label">Avg Time · All Games</div>
             <div className="stat-value">{avgGameMs !== null ? formatMs(avgGameMs) : '—'}</div>
           </div>
           <div className="stat-card">
@@ -474,9 +479,6 @@ export default function EventDetail() {
       )}
 
       <div style={{ display: 'flex', flexDirection: 'column', gap: 16 }}>
-
-        {(isScheduled || isInProgress) && new Set(players.map(p=>p.username??p.Username).filter(Boolean)).size>=4 &&
-          <ProjectedLineup id={id!} players={players} games={played} live={isInProgress} canRun={canRun} reload={load}/>}
 
         {/* Start-session prompt */}
         {isScheduled && canRun && players.length >= 2 && (
@@ -493,8 +495,8 @@ export default function EventDetail() {
           <div className="card" style={{ padding: '28px 24px', textAlign: 'center', borderStyle: 'dashed' }}>
             <div style={{ fontSize: 32, marginBottom: 8 }}>🏓</div>
             <div style={{ fontWeight: 600, marginBottom: 4 }}>Session is live</div>
-            <div style={{ fontSize: 13, color: 'var(--gray-500)', marginBottom: 16 }}>Start the first game whenever you're ready.</div>
-            <button className="btn btn-primary" onClick={() => setShowTeamPicker(true)}>+ Start First Game</button>
+            <div style={{ fontSize: 13, color: 'var(--gray-500)', marginBottom: 16 }}>Choose the players and sides for a custom game.</div>
+            <button className="btn btn-primary" onClick={() => setShowTeamPicker(true)}>Set up custom game</button>
           </div>
         )}
 
@@ -508,9 +510,6 @@ export default function EventDetail() {
               </div>
               <div style={{ display: 'flex', gap: 8 }}>
                 <Link to={`/history/${id}`} className="btn btn-secondary btn-sm">Results table</Link>
-                {isInProgress && canRun && (
-                  <button className="btn btn-primary btn-sm" onClick={() => setShowTeamPicker(true)}>+ New Game</button>
-                )}
               </div>
             </div>
 
