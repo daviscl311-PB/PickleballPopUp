@@ -43,8 +43,18 @@ CREATE TABLE IF NOT EXISTS SubGames (
     CreatedAt TIMESTAMP DEFAULT CURRENT_TIMESTAMP,
     StartedAt TIMESTAMP,
     EndedAt TIMESTAMP,
-    Status VARCHAR(20) DEFAULT 'not_started' CHECK (Status IN ('not_started', 'in_progress', 'completed'))
+    Status VARCHAR(20) DEFAULT 'not_started'
 );
+
+-- Only completed games are official results. Keep uncounted games for court rotation.
+DO $$
+BEGIN
+  IF NOT EXISTS (SELECT 1 FROM pg_constraint WHERE conrelid = 'subgames'::regclass AND conname = 'subgames_play_status') THEN
+    ALTER TABLE SubGames DROP CONSTRAINT IF EXISTS subgames_status_check;
+    ALTER TABLE SubGames ADD CONSTRAINT subgames_play_status
+      CHECK (Status IN ('not_started', 'in_progress', 'completed', 'uncounted'));
+  END IF;
+END $$;
 
 ALTER TABLE SubGames ADD COLUMN IF NOT EXISTS DurationMinutes INTEGER DEFAULT 15;
 
