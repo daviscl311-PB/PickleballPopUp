@@ -191,7 +191,7 @@ router.get("/history", async (req, res) => {
       JOIN SubGames ON Games.GID = SubGames.GID
       JOIN SubGamePlayers sgp ON SubGames.SGID = sgp.SGID
       JOIN Users ON sgp.UID = Users.UID
-      WHERE Games.Status = 'completed'
+      WHERE Games.Status = 'completed' AND SubGames.Status = 'completed'
       ORDER BY SubGames.CreatedAt DESC
     `);
 
@@ -373,7 +373,12 @@ async function saveLineup(req, res, mode) {
       rejectLineup("Select a different player for each seat.");
     const duration = Number(req.body.durationMinutes ?? 15);
     if (mode === 'start' && (!Number.isInteger(duration) || duration < 1 || duration > 180)) rejectLineup("Duration must be 1-180 minutes");
-    if (mode !== 'start' && scoreError(team1score,team2score)) rejectLineup(scoreError(team1score,team2score));
+    const uncounted = mode === 'uncounted';
+    if (uncounted) {
+      const scores = [team1score, team2score];
+      if (!scores.every(s => s == null) && !scores.every(s => Number.isInteger(s) && s >= 0 && s <= 99))
+        rejectLineup("Enter both scores from 0 to 99 or leave both blank.");
+    } else if (mode !== 'start' && scoreError(team1score,team2score)) rejectLineup(scoreError(team1score,team2score));
     const sgid = await db.transaction(async client => {
       const ids = [];
       for (const name of names) {
@@ -382,9 +387,9 @@ async function saveLineup(req, res, mode) {
         ids.push(rows[0].uid);
       }
       let id;
-      if (mode === 'edit' || mode === 'end') {
+      if (mode === 'edit' || mode === 'end' || uncounted) {
         id=req.params.sgid;
-        const {rows:[game]}=await client.query("SELECT * FROM SubGames WHERE SGID=$1 AND Status=$2 FOR UPDATE",[id,mode==='end'?'in_progress':'completed']);
+        const {rows:[game]}=await client.query("SELECT * FROM SubGames WHERE SGID=$1 AND Status=$2 FOR UPDATE",[id,mode==='edit'?'completed':'in_progress']);
         if (!game) rejectLineup("Game status changed. Refresh before editing.",409);
         const old=req.body.original;
         if (old) {
@@ -393,7 +398,7 @@ async function saveLineup(req, res, mode) {
           if (!same(1,old.team1)||!same(2,old.team2)||(mode==='edit'&&(old.s1!==game.team1score||old.s2!==game.team2score)))
             rejectLineup("Another edit was saved. Refresh the scorebook first.",409);
         }
-        await client.query("UPDATE SubGames SET Team1Score=$1,Team2Score=$2,EndedAt=CASE WHEN Status='in_progress' THEN NOW() ELSE EndedAt END,Status='completed' WHERE SGID=$3",[team1score,team2score,id]);
+        await client.query("UPDATE SubGames SET Team1Score=$1,Team2Score=$2,EndedAt=CASE WHEN Status='in_progress' THEN NOW() ELSE EndedAt END,Status=$4 WHERE SGID=$3",[team1score,team2score,id,uncounted?'uncounted':'completed']);
         await client.query("DELETE FROM SubGamePlayers WHERE SGID=$1",[id]);
       } else {
         const {rows}= mode==='start'
@@ -404,7 +409,7 @@ async function saveLineup(req, res, mode) {
       for(const [i,uid] of ids.entries()){
         const first=i<team1.length;
         await client.query("INSERT INTO SubGamePlayers(SGID,UID,Team,Seat,IsWinner) VALUES ($1,$2,$3,$4,$5)",
-          [id,uid,first?1:2,i%team1.length,mode==='start'?null:first===(Number(team1score)>Number(team2score))]);
+          [id,uid,first?1:2,i%team1.length,(mode==='start'||uncounted)?null:first===(Number(team1score)>Number(team2score))]);
       }
       return id;
     });
@@ -531,6 +536,9 @@ router.post("/:id/start", hostOrAdmin, async (req, res) => {
 router.post("/:id/startgame", hostOrAdmin, async (req, res) => {
   return saveLineup(req,res,'start');
 });
+
+// A separate endpoint prevents an older server from accidentally counting this game.
+router.post("/subgame/:sgid/uncounted", requireAdmin, (req, res) => saveLineup(req, res, 'uncounted'));
 
 /* END SUB-GAME (enter score, mark winners) */
 router.post("/subgame/:sgid/end", requireAdmin, async (req, res) => {
