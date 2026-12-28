@@ -4,7 +4,7 @@ import { useState, useEffect, FormEvent } from 'react';
 import { useParams, useLocation, useNavigate, Link } from 'react-router-dom';
 import { useAuth } from '../context/AuthContext';
 import { useNotification } from '../hooks/useApi';
-import type { Game, Player, ChatMessage, SubGame } from '../types';
+import { wasPlayed, type Game, type Player, type ChatMessage, type SubGame } from '../types';
 import { Clock, CheckCircle2, Trophy, Trash2, ArrowLeft, MessageSquare, ChevronDown, ChevronUp, Play, Square } from 'lucide-react';
 import TeamPickerModal from '../components/TeamPickerModal';
 import ScoreEntryModal from '../components/ScoreEntryModal';
@@ -241,6 +241,7 @@ export default function EventDetail() {
   const hostName = event.createdby ?? event.CreatedBy;
 
   const activeSubGame = subGames.find(sg => sg.status === 'in_progress');
+  const played = subGames.filter(wasPlayed);
   const completedSubGames = subGames.filter(sg => sg.status === 'completed');
   const timedGames = completedSubGames.filter(g=>g.startedat && g.endedat);
   const avgGameMs = timedGames.length > 0
@@ -260,11 +261,11 @@ export default function EventDetail() {
       <>
         <div style={{position:"fixed",top:12,left:12,zIndex:1001}}>{remoteLink}</div>
         <LiveGameTimer players={players} games={subGames} subGame={activeSubGame} eventId={id!} apiFetch={apiFetch} onEndGame={isAdmin ? () => setScoringSubGame(activeSubGame) : undefined} isAdmin={isAdmin} />
-        {scoringSubGame && (
-          <ScoreEntryModal
+        {scoringSubGame?.sgid === activeSubGame.sgid && (
+          <ScoreEntryModal key={activeSubGame.sgid}
             subGame={scoringSubGame}
             onClose={() => setScoringSubGame(null)}
-            onEnded={() => { show('Game recorded!', 'success'); load(); }}
+            onEnded={uncounted => { show(uncounted ? 'Game ended. Not counted in stats.' : 'Game recorded!', 'success'); load(); }}
             apiFetch={apiFetch}
           />
         )}
@@ -322,7 +323,7 @@ export default function EventDetail() {
           <div style={{ display: 'flex', gap: 14, overflowX: 'auto', paddingBottom: 4 }}>
             {players.map((p, idx) => {
               const name = p.username ?? p.Username ?? '';
-              const playerWins = completedSubGames.filter(sg => sg.team1score > sg.team2score ? sg.team1.includes(name) : sg.team2.includes(name)).length;
+              const playerWins = completedSubGames.filter(sg => Number(sg.team1score) > Number(sg.team2score) ? sg.team1.includes(name) : sg.team2.includes(name)).length;
               const playerGames = completedSubGames.filter(sg => sg.team1.includes(name) || sg.team2.includes(name)).length;
               const isMe = name.toLowerCase() === (username ?? '').toLowerCase();
               const isHost = name.toLowerCase() === (hostName ?? '').toLowerCase();
@@ -371,7 +372,7 @@ export default function EventDetail() {
       {(isInProgress || isCompleted) && (
         <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fit, minmax(130px, 1fr))', gap: 12, marginBottom: 20 }}>
           <div className="stat-card">
-            <div className="stat-label">Games Played</div>
+            <div className="stat-label">Games Counted</div>
             <div className="stat-value">{completedSubGames.length}</div>
           </div>
           <div className="stat-card">
@@ -406,7 +407,7 @@ export default function EventDetail() {
       <div style={{ display: 'flex', flexDirection: 'column', gap: 16 }}>
 
         {(isScheduled || isInProgress) && new Set(players.map(p=>p.username??p.Username).filter(Boolean)).size>=4 &&
-          <ProjectedLineup id={id!} players={players} games={completedSubGames} live={isInProgress} canRun={canRun} reload={load}/>}
+          <ProjectedLineup id={id!} players={players} games={played} live={isInProgress} canRun={canRun} reload={load}/>}
 
         {/* Start-session prompt */}
         {isScheduled && canRun && players.length >= 2 && (
@@ -419,7 +420,7 @@ export default function EventDetail() {
         )}
 
         {/* Start-game prompt (session running, no games yet) */}
-        {isInProgress && canRun && players.length < 4 && completedSubGames.length === 0 && (
+        {isInProgress && canRun && players.length < 4 && played.length === 0 && (
           <div className="card" style={{ padding: '28px 24px', textAlign: 'center', borderStyle: 'dashed' }}>
             <div style={{ fontSize: 32, marginBottom: 8 }}>🏓</div>
             <div style={{ fontWeight: 600, marginBottom: 4 }}>Session is live</div>
@@ -430,11 +431,11 @@ export default function EventDetail() {
 
         {isCompleted && isAdmin && <MissedGame key={id} id={id!} players={players} games={completedSubGames} onSaved={()=>{show('Game added to this event.', 'success');load()}}/>}
         {/* Completed games list */}
-        {completedSubGames.length > 0 && (
+        {played.length > 0 && (
           <div>
             <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', marginBottom: 12 }}>
               <div style={{ fontFamily: 'var(--font-display)', fontWeight: 800, fontSize: 22 }}>
-                Games ({completedSubGames.length})
+                Games ({played.length})
               </div>
               <div style={{ display: 'flex', gap: 8 }}>
                 <Link to={`/history/${id}`} className="btn btn-secondary btn-sm">Results table</Link>
@@ -445,8 +446,20 @@ export default function EventDetail() {
             </div>
 
             <div style={{ display: 'flex', flexDirection: 'column', gap: 10 }}>
-              {completedSubGames.map((sg, idx) => {
-                const t1wins = sg.team1score > sg.team2score;
+              {played.map((sg, idx) => {
+                if (sg.status === 'uncounted') return (
+                  <div key={sg.sgid} className="card" style={{ padding: 16 }}>
+                    <div style={{ display: 'flex', gap: 10, alignItems: 'center', flexWrap: 'wrap' }}>
+                      <strong>Game {idx + 1}</strong>
+                      <span className="badge badge-gray">Not counted</span>
+                      <small>{formatDuration(sg.startedat, sg.endedat)}</small>
+                    </div>
+                    <div style={{ marginTop: 6 }}>{sg.team1.join(' & ')} <strong>
+                      {sg.team1score == null ? 'vs' : sg.team1score + ' – ' + sg.team2score}
+                    </strong> {sg.team2.join(' & ')}</div>
+                  </div>
+                );
+                const t1wins = Number(sg.team1score) > Number(sg.team2score);
                 return (
                   <div key={sg.sgid} className="score-panel">
                     <div className="score-panel-label" style={{ fontSize: 15, marginBottom: 6, display: 'flex', gap: 6, alignItems: 'center', flexWrap: 'wrap' }}>
