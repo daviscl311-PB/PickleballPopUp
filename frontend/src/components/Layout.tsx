@@ -1,9 +1,10 @@
 import { useState } from 'react';
 import { Outlet, NavLink, useNavigate } from 'react-router-dom';
 import { useAuth } from '../context/AuthContext';
-import { Calendar, CalendarCheck, CalendarDays, Trophy, ChartNoAxesCombined, ClipboardList, Settings as SettingsIcon, MessageSquare, Menu, X, LogOut } from 'lucide-react';
+import { Radio, Calendar, CalendarCheck, CalendarDays, Trophy, ChartNoAxesCombined, ClipboardList, Settings as SettingsIcon, MessageSquare, Menu, X, LogOut } from 'lucide-react';
 
 const baseNavItems = [
+  { to: '/gameday', label: 'Gameday', icon: Radio },
   { to: '/events', label: 'Events', icon: Calendar },
   { to: '/schedule', label: 'Schedule', icon: CalendarCheck },
   { to: '/calendar', label: 'Calendar', icon: CalendarDays },
@@ -31,7 +32,8 @@ export default function Layout() {
         background: 'var(--charcoal)', padding: '12px 16px',
         alignItems: 'center', justifyContent: 'space-between',
       }} className="mobile-bar">
-        <div style={{ fontFamily: 'var(--font-display)', fontWeight: 800, fontSize: 20, color: 'white' }}>BARNBOY GROUP</div>
+        <div style={{ fontFamily: 'var(--font-display)', fontWeight: 800, fontSize: 'clamp(14px,4.4vw,20px)', color: 'white' }}>BARNBOY GROUP</div>
+        <NavLink to="/gameday" onClick={()=>setMenuOpen(false)} style={{display:'flex',alignItems:'center',gap:5,color:'#bef36d',fontWeight:700,fontSize:14,minHeight:44,margin:'-10px 0'}}><Radio size={17}/> Gameday</NavLink>
         <button onClick={() => setMenuOpen(!menuOpen)} aria-label={menuOpen ? 'Close menu' : 'Open menu'} aria-expanded={menuOpen} style={{ color: 'white', background: 'none', border: 'none', cursor: 'pointer', display: 'flex', alignItems: 'center', justifyContent: 'center', width: 44, height: 44, margin: '-10px -10px -10px 0' }}>
           {menuOpen ? <X size={22} /> : <Menu size={22} />}
         </button>
