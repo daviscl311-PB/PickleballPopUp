@@ -37,6 +37,75 @@ function formatDuration(start?: string, end?: string): string {
   return formatMs(new Date(end).getTime() - new Date(start).getTime());
 }
 
+type SavedResult = Pick<SubGame, 'sgid' | 'status' | 'team1score' | 'team2score'>;
+
+function GameCount({ id, game, number, onSaved }: {
+  id: string; game: SubGame; number: number; onSaved: (result: SavedResult) => void;
+}) {
+  const { apiFetch } = useAuth();
+  const [open, setOpen] = useState(false);
+  const [busy, setBusy] = useState(false);
+  const [error, setError] = useState('');
+  const [scores, setScores] = useState(['', '']);
+  const counted = game.status === 'uncounted';
+  const action = counted ? 'Count game' : 'Uncount game';
+  const valid = !counted || (scores.every(s => /^\d{1,2}$/.test(s)) && Number(scores[0]) !== Number(scores[1]));
+
+  async function save(e: FormEvent) {
+    e.preventDefault();
+    if (busy || !valid) return;
+    setBusy(true);
+    setError('');
+    try {
+      const result = await apiFetch<SavedResult>('/api/games/' + id + '/subgame/' + game.sgid + '/count', {
+        method: 'PUT',
+        body: JSON.stringify({
+          counted,
+          original: { team1: game.team1, team2: game.team2, s1: game.team1score, s2: game.team2score },
+          ...(counted ? { team1score: Number(scores[0]), team2score: Number(scores[1]) } : {}),
+        }),
+      });
+      onSaved(result);
+    } catch (err) {
+      setError(err instanceof Error ? err.message : 'Refresh the event before retrying.');
+    } finally {
+      setBusy(false);
+    }
+  }
+
+  if (!open) return (
+    <div style={{ marginTop: 10, textAlign: 'right' }}>
+      <button type="button" className="btn btn-secondary btn-sm" style={{ minHeight: 44 }} onClick={() => {
+        setScores([String(game.team1score ?? ''), String(game.team2score ?? '')]);
+        setError('');
+        setOpen(true);
+      }}>{action}</button>
+    </div>
+  );
+  return (
+    <form onSubmit={save} style={{ marginTop: 12, padding: 14, background: 'var(--gray-100)', color: 'var(--charcoal)', display: 'grid', gap: 10 }}>
+      <strong>{action} {number}?</strong>
+      {counted && <div style={{ display: 'grid', gridTemplateColumns: 'repeat(2, minmax(0, 1fr))', gap: 10 }}>
+        {[game.team1, game.team2].map((team, i) => (
+          <label key={i} style={{ display: 'flex', flexDirection: 'column', gap: 6, fontSize: 14, overflowWrap: 'anywhere' }}>
+            <span style={{ flex: 1 }}>{team.join(' & ')}</span>
+            <input className="settings-input" inputMode="numeric" maxLength={2} disabled={busy} placeholder="Score"
+              aria-label={'Team ' + (i + 1) + ' score'} value={scores[i]}
+              onChange={e => setScores(scores.map((v, j) => i === j ? e.target.value : v))} />
+          </label>
+        ))}
+      </div>}
+      {!valid && <small>Enter two different whole scores from 0 to 99.</small>}
+      <p style={{ fontSize: 14 }}>{counted ? 'Include this score in stats and BAR.' : 'Keep the score here but remove it from stats and BAR.'} No texts will be sent. Review any pending recap again.</p>
+      {error && <p role="alert" style={{ color: 'var(--danger)' }}>{error}</p>}
+      <div style={{ display: 'flex', flexWrap: 'wrap', gap: 8 }}>
+        <button type="submit" className="btn btn-primary" disabled={!valid || busy}>{busy ? 'Saving…' : 'Confirm'}</button>
+        <button type="button" className="btn btn-secondary" disabled={busy} onClick={() => setOpen(false)}>Cancel</button>
+      </div>
+    </form>
+  );
+}
+
 function MissedGame({id,players,games,onSaved}:{id:string;players:Player[];games:SubGame[];onSaved:()=>void}){
   const {apiFetch}=useAuth()
   const [open,setOpen]=useState(false)
@@ -63,7 +132,7 @@ function MissedGame({id,players,games,onSaved}:{id:string;players:Player[];games
     setBusy(true);setError('')
     try{
       const fresh=await apiFetch<SubGame[]>('/api/games/'+id+'/subgames')
-      if(fresh.filter(g=>g.status==='completed').length!==games.length){setError('The scorebook changed. Refresh and check the games before adding another.');return}
+      if(fresh.filter(wasPlayed).length!==games.length){setError('The scorebook changed. Refresh and check the games before adding another.');return}
       await apiFetch('/api/games/'+id+'/subgame',{method:'POST',body:JSON.stringify({team1,team2,team1score:a,team2score:b})})
       setOpen(false);onSaved()
     }catch(err){setError(err instanceof Error?err.message:'Check the scorebook before retrying.')}
@@ -429,7 +498,7 @@ export default function EventDetail() {
           </div>
         )}
 
-        {isCompleted && isAdmin && <MissedGame key={id} id={id!} players={players} games={completedSubGames} onSaved={()=>{show('Game added to this event.', 'success');load()}}/>}
+        {isCompleted && isAdmin && <MissedGame key={id} id={id!} players={players} games={played} onSaved={()=>{show('Game added to this event.', 'success');load()}}/>}
         {/* Completed games list */}
         {played.length > 0 && (
           <div>
@@ -447,6 +516,13 @@ export default function EventDetail() {
 
             <div style={{ display: 'flex', flexDirection: 'column', gap: 10 }}>
               {played.map((sg, idx) => {
+                const controls = isCompleted && isAdmin && (
+                  <GameCount key={sg.status} id={id!} game={sg} number={idx + 1} onSaved={result => {
+                    const { sgid, status, team1score, team2score } = result;
+                    setSubGames(prev => prev.map(g => g.sgid === sgid ? { ...g, status, team1score, team2score } : g));
+                    show('Game ' + (idx + 1) + (status === 'completed' ? ' counted.' : ' no longer counts.'), 'success');
+                  }} />
+                );
                 if (sg.status === 'uncounted') return (
                   <div key={sg.sgid} className="card" style={{ padding: 16 }}>
                     <div style={{ display: 'flex', gap: 10, alignItems: 'center', flexWrap: 'wrap' }}>
@@ -457,6 +533,7 @@ export default function EventDetail() {
                     <div style={{ marginTop: 6 }}>{sg.team1.join(' & ')} <strong>
                       {sg.team1score == null ? 'vs' : sg.team1score + ' – ' + sg.team2score}
                     </strong> {sg.team2.join(' & ')}</div>
+                    {controls}
                   </div>
                 );
                 const t1wins = Number(sg.team1score) > Number(sg.team2score);
@@ -490,6 +567,7 @@ export default function EventDetail() {
                         </div>
                       </div>
                     </div>
+                    {controls}
                   </div>
                 );
               })}
