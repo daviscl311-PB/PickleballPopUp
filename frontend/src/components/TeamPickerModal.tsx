@@ -58,11 +58,11 @@ export default function TeamPickerModal({ players, onClose, onStarted, apiFetch,
   return (
     <div className="modal-backdrop" onClick={onClose}>
       <div className="modal" role="dialog" aria-modal="true" aria-labelledby="team-title" style={{ maxWidth: 520 }} onClick={e => e.stopPropagation()}>
-        <div className="modal-title" id="team-title">Start New Game</div>
+        <div className="modal-title" id="team-title">Custom game</div>
 
         <div style={{ marginBottom: 16 }}>
           <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', marginBottom: 10 }}>
-            <span style={{ fontSize: 13, fontWeight: 600, color: 'var(--gray-700)' }}>Assign players to teams</span>
+            <span style={{ fontSize: 13, fontWeight: 600, color: 'var(--gray-700)' }}>Choose your own teams</span>
             <button type="button" className="btn btn-secondary btn-sm" onClick={handleRandomize}><Shuffle size={13} /> Random</button>
           </div>
           <div style={{ display: 'grid', gridTemplateColumns: '1fr 1fr', gap: 8, marginBottom: 12 }}>
@@ -77,7 +77,7 @@ export default function TeamPickerModal({ players, onClose, onStarted, apiFetch,
               {team1.length === 0 && <div style={{ fontSize: 12, color: 'var(--gray-500)' }}>No players yet</div>}
             </div>
             <div style={{ background: 'var(--yellow-light)', borderRadius: 'var(--radius-md)', padding: '10px 12px' }}>
-              <div style={{ fontSize: 12, fontWeight: 700, color: 'var(--yellow-dark)', marginBottom: 8 }}>TEAM 2</div>
+              <div style={{ fontSize: 12, fontWeight: 700, color: 'var(--yellow-dark)', marginBottom: 8 }}>TEAM 2 · RECEIVES FIRST</div>
               {team2.map(p => (
                 <div key={p} style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', marginBottom: 4 }}>
                   <span style={{ fontSize: 13 }}>{p}</span>
@@ -125,14 +125,14 @@ export default function TeamPickerModal({ players, onClose, onStarted, apiFetch,
         </label>
 
         {error && <div style={{ color: 'var(--danger)', fontSize: 13, marginBottom: 10 }}>{error}</div>}
-        <div style={{ display: 'flex', gap: 10, justifyContent: 'flex-end' }}>
+        <div style={{ display: 'flex', flexWrap: 'wrap', gap: 10, justifyContent: 'flex-end' }}>
           <button type="button" className="btn btn-secondary" onClick={onClose}>Cancel</button>
           <button
             type="button"
             className="btn btn-primary"
             disabled={!team1.length || team1.length !== team2.length || !(duration >= 1 && duration <= 180) || loading}
             onClick={handleStart}
-          >{loading ? 'Starting...' : 'Start Game'}</button>
+          >{loading ? 'Starting...' : 'Start custom game'}</button>
         </div>
       </div>
     </div>
