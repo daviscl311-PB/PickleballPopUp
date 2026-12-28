@@ -1,12 +1,14 @@
-import {rate,type Game} from './analytics.ts'
+import {chance,rate,type Game} from './analytics.ts'
 export type Match={team1:string[];team2:string[]}
 const seats=(g:Match)=>[...g.team1,...g.team2]
-export function project(names:string[],played:Match[],history:Game[],eventId:number){
+export function project(names:string[],played:Match[],history:Game[],eventId:number,rounds=6){
   const roster=[...new Set(names.filter(Boolean))].sort()
   if(roster.length<4)return []
   // Freeze skill estimates at session start so the next card stays predictable.
   const prior=rate(history.filter(g=>g.gid!==eventId))
   const rating=(n:string)=>{const xs=prior.get(n);return xs?.[xs.length-1]?.rating??1500}
+  const strength=(t:string[])=>t.reduce((s,n)=>s+rating(n),0)/2
+  const limited=roster.some(n=>(prior.get(n)?.length??0)<3)
   const games=played.slice()
   // Rebuild from the full event, including games involving a departed player.
   // Each projected game updates these same counters without changing the event.
@@ -33,7 +35,6 @@ export function project(names:string[],played:Match[],history:Game[],eventId:num
   games.forEach(record)
   function best(four:string[]){
     const previous=games[games.length-1]
-    const strength=(t:string[])=>t.reduce((s,n)=>s+rating(n),0)/2
     // Compare individual serving minus receiving starts, even after roster changes.
     function sideCost(team:string[],side:number){
       return team.reduce((total,n)=>{
@@ -88,10 +89,11 @@ export function project(names:string[],played:Match[],history:Game[],eventId:num
     }
     return fill(required,0).sort(compareMatches)[0]
   }
-  return Array.from({length:6},()=>{
+  return Array.from({length:rounds},()=>{
     const {team1,team2}=next()
     games.push({team1,team2})
     record({team1,team2})
-    return {team1,team2,rest:roster.filter(n=>!team1.includes(n)&&!team2.includes(n))}
+    const win=Math.round(100*chance(strength(team1),strength(team2)))
+    return {team1,team2,win,limited,rest:roster.filter(n=>!team1.includes(n)&&!team2.includes(n))}
   })
 }
