@@ -1,7 +1,7 @@
 import {useMemo,useState} from 'react'
 import {useApi} from '../hooks/useApi'
 import {useAuth} from '../context/AuthContext'
-import type {Player,SubGame} from '../types'
+import {wasPlayed,type Player,type SubGame} from '../types'
 import type {Game} from './analytics'
 import {project,type Match} from './rotation'
 
@@ -34,7 +34,7 @@ export default function ProjectedLineup({players,games,id,live,canRun,reload}:{
     try{
       const [latest,roster]=await Promise.all([apiFetch<SubGame[]>('/api/games/'+id+'/subgames'),apiFetch<Player[]>('/api/games/'+id+'/players')])
       if(latest.some(g=>g.status==='in_progress')||JSON.stringify(namesOf(roster.filter(available)))!==JSON.stringify(names)||
-        JSON.stringify(latest.filter(g=>g.status==='completed'))!==JSON.stringify(games)){
+        JSON.stringify(latest.filter(wasPlayed))!==JSON.stringify(games)){
         reload();return
       }
       await apiFetch('/api/games/'+id+'/startgame',{method:'POST',body:JSON.stringify({team1:match.team1,team2:match.team2,durationMinutes:15})})
@@ -88,7 +88,7 @@ export default function ProjectedLineup({players,games,id,live,canRun,reload}:{
           <strong>{name}</strong><span>{played.filter(Boolean).length} played · {last?'Played':'Sat'} last {run}</span>
         </div>
       })}
-      <small>Based on completed games. Time away also counts as sitting out.</small>
+      <small>Includes games marked “Not counted”. Time away counts as sitting out.</small>
     </details>}
     {!live&&<p style={{fontSize:14}}>Start the session to launch a matchup.</p>}
     {error&&<p>Using rotation only. <button className="btn btn-secondary btn-sm" onClick={refetch}>Retry ratings</button></p>}
