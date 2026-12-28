@@ -304,14 +304,14 @@ async function messageDay(weekStart, day, text) {
 
 async function getSchedule(weekStart, viewerUid) {
   const { rows } = await db.query(
-    `SELECT Games.PollDay AS day, Games.GID AS gid, Games.GameTime AS gametime, Games.Location AS location,
+    `SELECT Games.PollDay AS day, Games.GID AS gid, Games.GameTime AS gametime, Games.Location AS location, Games.Status AS status,
             Users.UID AS uid, Users.Username AS username
      FROM Games JOIN GamePlayers ON GamePlayers.GID = Games.GID AND GamePlayers.Status = 'selected'
      JOIN Users ON Users.UID = GamePlayers.UID WHERE Games.PollWeek = $1 ORDER BY Games.PollDay, Users.Username`,
     [weekStart]
   );
   const byDay = {};
-  for (const r of rows) (byDay[r.day] ||= { day: r.day, date: addDays(weekStart, r.day - 1), gid: r.gid, time: r.gametime, location: r.location, players: [], me: false });
+  for (const r of rows) (byDay[r.day] ||= { day: r.day, date: addDays(weekStart, r.day - 1), gid: r.gid, status: r.status, time: r.gametime, location: r.location, players: [], me: false });
   for (const r of rows) { byDay[r.day].players.push(r.username); if (r.uid === viewerUid) byDay[r.day].me = true; }
   return { weekStart, range: range(weekStart), days: Object.values(byDay) };
 }
