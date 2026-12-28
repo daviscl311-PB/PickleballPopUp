@@ -68,9 +68,10 @@ export default function Results() {
         <>
           <div className="report-page">
             <h1 className="report-title">{month ? `${month} — ` : ''}Combined Summary</h1>
-            <div className="report-subtitle">All Sessions ({shortDate(first!.gametime)} – {shortDate(last!.gametime)})</div>
+            <div className="report-subtitle">Counted games only ({shortDate(first!.gametime)} – {shortDate(last!.gametime)})</div>
             {!username&&<Link className="no-print" to="/login?next=%2Fhistory">Sign in to see BAR ratings</Link>}
-            <PlayerStatsTable rows={data.stats} combined highlight={username} period={{from:data.from,to:data.to}} />
+            {data.stats.length ? <PlayerStatsTable rows={data.stats} combined highlight={username} period={{from:data.from,to:data.to}} />
+              : <p style={{textAlign:'center'}}>No counted games. Open a session below to see all scores.</p>}
           </div>
 
           <h2 className="report-heading no-print" style={{ marginTop: 32 }}>Sessions</h2>
@@ -81,7 +82,7 @@ export default function Results() {
                   <div style={{ fontWeight: 600, fontSize: 15 }}>Pickleball — {shortDate(s.gametime)}</div>
                   <div style={{ fontSize: 12, color: 'var(--gray-500)', marginTop: 2, textTransform: 'capitalize' }}>{s.location}</div>
                 </div>
-                <div style={{ fontSize: 13, color: 'var(--gray-500)' }}>{s.games} {s.games === 1 ? 'game' : 'games'}</div>
+                <div style={{ fontSize: 13, color: 'var(--gray-500)' }}>{s.played} played · {s.games} counted</div>
                 <ChevronRight size={16} color="var(--gray-500)" />
               </Link>
             ))}
