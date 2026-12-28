@@ -2,7 +2,7 @@ import { useMemo, useState, useEffect, useRef } from 'react';
 import { project } from '../pages/rotation';
 import type { Game } from '../pages/analytics';
 import { useApi } from '../hooks/useApi';
-import type { Player, SubGame } from '../types';
+import { wasPlayed, type Player, type SubGame } from '../types';
 import { playScream, unlockAudio, audioLocked } from './scream';
 
 
@@ -120,7 +120,7 @@ export default function LiveGameTimer({ players, games, subGame, eventId, apiFet
     if (!players || !games) return null;
     const names = [...new Set(players.filter(p => !(p as Player & {away?: boolean}).away)
       .map(p => p.username ?? p.Username ?? '').filter(Boolean))].sort();
-    const played = games.filter(g => g.status === 'completed');
+    const played = games.filter(wasPlayed);
     const rest = names.filter(n => !subGame.team1.includes(n) && !subGame.team2.includes(n));
     const next = data ? project(names, [...played, subGame], data.games, Number(eventId))[0] : null;
     return {rest, next, number: played.length + 1, count: names.length};
