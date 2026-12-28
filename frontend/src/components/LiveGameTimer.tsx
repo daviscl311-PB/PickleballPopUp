@@ -126,49 +126,41 @@ export default function LiveGameTimer({ players, games, subGame, eventId, apiFet
     return {rest, next, number: played.length + 1, count: names.length};
   }, [players, games, subGame, data, eventId]);
 
-  function sides(match: Pick<SubGame, 'team1' | 'team2'>) {
-    return <div className="sides">
-      <div><small>Serving first</small>{match.team1.join(' & ')}</div>
-      <div><small>Receiving first</small>{match.team2.join(' & ')}</div>
-    </div>;
-  }
-
   return (
     <div id="liveCourt">
       <style>{`
         #liveCourt {position:fixed;inset:0;z-index:1000;background:var(--charcoal);color:white;overflow:auto;text-align:center}
-        #liveCourt main {box-sizing:border-box;min-height:100%;display:flex;flex-direction:column;align-items:center;justify-content:center;gap:clamp(8px,1.6vh,22px);padding:68px 3vw 16px;margin:auto;max-width:1240px}
-        #liveCourt small {display:block;text-transform:uppercase;letter-spacing:.09em;font-size:clamp(12px,1.6vw,19px);font-weight:750;color:#bef36d;margin-bottom:4px}
-        #liveCourt .sides {display:grid;grid-template-columns:1fr 1fr;width:100%;font-weight:800;font-size:clamp(20px,min(4vw,5vh),54px);line-height:1.16}
-        #liveCourt .sides>div {padding:4px 6px;overflow-wrap:anywhere}
-        #liveCourt .sides>div+div {border-left:1px solid #ffffff45}
-        #liveCourt .sides>div+div small {color:#8ae1ed}
-        #liveCourt .bench {font-size:clamp(16px,2.2vw,28px);line-height:1.3;overflow-wrap:anywhere;width:100%}
-        #liveCourt .bench b {color:#c6d2d2}
-        #liveCourt .upcoming {width:100%;border-radius:16px;background:#ffffff10;padding:clamp(9px,1.6vh,20px) 0}
-        #liveCourt .upcoming .sides {font-size:clamp(18px,min(3vw,4vh),40px);margin:4px 0 8px}
+        #liveCourt main {min-height:100%;display:flex;flex-direction:column;justify-content:center;gap:clamp(10px,2vh,24px);padding:64px 3vw 16px;margin:auto;max-width:1180px}
+        #liveCourt .timer {font:800 clamp(64px,min(23vw,20vh),220px)/1 var(--font-display);font-variant-numeric:tabular-nums}
+        #liveCourt .current {background:#153e33;border:2px solid #bef36d;border-radius:17px;padding:clamp(14px,2.5vh,34px) 2vw}
+        #liveCourt h1 {display:inline-block;background:#bef36d;color:#102c22;font-size:clamp(16px,2.2vw,28px);padding:5px 16px;border-radius:6px;letter-spacing:.045em;line-height:1.35;text-transform:uppercase}
+        #liveCourt .sides {display:grid;grid-template-columns:1fr 1fr;font-weight:700;font-size:clamp(24px,min(5.4vw,7.4vh),64px);line-height:1.08;margin:clamp(12px,2.3vh,28px) 0;overflow-wrap:anywhere}
+        #liveCourt .sides>div {padding:2px 6px}
+        #liveCourt .sides>div+div {border-left:1px solid #ffffff65}
+        #liveCourt .sides small {display:block;text-transform:uppercase;letter-spacing:.07em;font-size:clamp(12px,1.8vw,21px);color:#bef36d;margin-bottom:9px}
+        #liveCourt .sides>div+div small {color:#93e5ef}
+        #liveCourt .bench {font-size:clamp(16px,2vw,25px);line-height:1.3;overflow-wrap:anywhere}
+        #liveCourt .bench b {color:#c6dad3}
+        #liveCourt .upcoming {border-top:1px solid #ffffff38;color:#bbc4ca;font-size:clamp(14px,1.85vw,22px);line-height:1.5;padding-top:clamp(8px,1.6vh,20px);overflow-wrap:anywhere}
+        #liveCourt .upcoming h2 {font-size:.88em;letter-spacing:.08em;text-transform:uppercase;margin-bottom:4px}
+        #liveCourt .upcoming span {display:inline-block;max-width:100%;margin:0 .6em}
         #liveCourt .actions {display:flex;gap:12px;align-items:center;justify-content:center;flex-wrap:wrap}
-        @media(max-height:540px){#liveCourt main{padding-top:62px;gap:6px}#liveCourt .actions{position:sticky;bottom:0;background:var(--charcoal);padding:5px;width:100%}}
+        #liveCourt .actions button {min-height:48px}
+        #liveCourt .actions .btn-primary {color:#112d25;background:#bef36d}
+        @media(max-height:560px){#liveCourt main{gap:6px}#liveCourt .current{padding:6px}#liveCourt .sides{margin:6px 0}#liveCourt .actions{position:sticky;bottom:0;background:var(--charcoal);padding:5px}}
       `}</style>
       <main>
-      <div>
-        <small>{lineup ? 'Game ' + lineup.number : 'Game'} · In progress</small>
-        <div style={{fontFamily:'var(--font-display)',fontWeight:800,fontSize:'clamp(60px,min(24vw,23vh),260px)',lineHeight:1,
-          color:overThreshold ? 'var(--danger)' : 'var(--white)',fontVariantNumeric:'tabular-nums'}}>
-          {formatElapsed(elapsedMs)}
+      <div className="timer" role="timer" style={{color:overThreshold ? '#ff8d80' : 'white'}}>{formatElapsed(elapsedMs)}</div>
+      <section className="current" aria-label="Current game">
+        <h1>Playing now{lineup && ' · Game ' + lineup.number}</h1>
+        <div className="sides">
+          {[subGame.team1, subGame.team2].map((side,i) => <div key={i}>
+            <small>{i ? 'Receiving first' : 'Serving first'}</small>
+            {side.map(name => <div key={name}>{name}</div>)}
+          </div>)}
         </div>
-      </div>
-      {sides(subGame)}
-      {lineup && <>
-        <div className="bench"><b>Resting now · </b>{lineup.rest.join(', ') || 'Nobody'}</div>
-        <div className="upcoming">
-          <small style={{color:'white'}}>Up next · Game {lineup.number+1}</small>
-          {lineup.next ? <>
-            {sides(lineup.next)}
-            <div className="bench"><b>Resting next · </b>{lineup.next.rest.join(', ') || 'Nobody'}</div>
-          </> : lineup.count < 4 ? 'Need four players for doubles' : error ? 'Projection unavailable' : 'Checking lineup…'}
-        </div>
-      </>}
+        {lineup && <div className="bench"><b>Resting now · </b>{lineup.rest.join(', ') || 'Nobody'}</div>}
+      </section>
       <div className="actions">
       {isAdmin && (
         <button onClick={scream} className="btn btn-secondary btn-lg">
@@ -190,6 +182,16 @@ export default function LiveGameTimer({ players, games, subGame, eventId, apiFet
         <div style={{ color: 'rgba(255,255,255,0.7)', fontSize: 15 }}>An admin will record the final score.</div>
       )}
       </div>
+      {lineup && <section className="upcoming" aria-label="Next matchup">
+        <h2>On deck · Game {lineup.number + 1}</h2>
+        {lineup.next ? <>
+          <div>
+            <span>Serve first · <b>{lineup.next.team1.join(' & ')}</b></span>
+            <span>Receive first · <b>{lineup.next.team2.join(' & ')}</b></span>
+          </div>
+          <div>Resting next · {lineup.next.rest.join(', ') || 'Nobody'}</div>
+        </> : lineup.count < 4 ? 'Need four players for doubles' : error ? 'Projection unavailable' : 'Checking lineup…'}
+      </section>}
       </main>
     </div>
   );
