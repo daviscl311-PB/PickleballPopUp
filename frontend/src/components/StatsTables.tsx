@@ -3,7 +3,7 @@ import {useApi} from '../hooks/useApi'
 import {useAuth} from '../context/AuthContext'
 import {type Game} from '../pages/analytics'
 import {barExplanation,overallBar} from '../pages/overallBar'
-import type { ReportGame, PlayerStatRow } from '../types';
+import type { PlayedGame, ReportGame, PlayerStatRow } from '../types';
 
 // Tables in the layout of the sponsor's monthly report: navy headers, close/blowout/shutout row colours, centred numbers.
 
@@ -16,44 +16,53 @@ export function shortDate(t: string): string {
   return new Date(t).toLocaleDateString('en-US', { month: 'numeric', day: 'numeric', year: '2-digit' });
 }
 
-export function GameResultsTable({ games, onEdit, durations }: { games: ReportGame[]; durations?: string[] | undefined; onEdit?: (game: ReportGame) => void }) {
+export function GameResultsTable({ games, onEdit, durations }: { games: PlayedGame[]; durations: string[]; onEdit?: (game: ReportGame) => void }) {
+  const showStatus = games.some(g => !g.counted);
   return (
     <div className="report-block">
-      <div className="report-scroll">
-        <table className="report-table report-games">
-          <thead>
-            <tr>
-              <th scope="col">#</th><th scope="col" title="Team 1 serves first">Team 1 (serves)</th><th scope="col">S1</th><th scope="col">S2</th><th scope="col">Team 2</th>
-              <th scope="col" title="Elapsed game time in minutes and seconds">Time</th>
-              {onEdit && <th scope="col" className="no-print"><span className="sr-only">Edit</span></th>}
+      <style>{`
+        .scorebook-games {width:100%;max-width:740px;table-layout:fixed;font-size:14px}
+        .scorebook-games :is(td,th) {white-space:normal;overflow-wrap:anywhere;padding:8px 4px;line-height:1.35}
+        .scorebook-games th:is(:first-child,:last-child) {width:15%}
+        .scorebook-games th:nth-child(3) {width:17%}
+        .scorebook-games small {display:block;font-weight:600;color:#475569}
+        @media(max-width:540px){
+          .scorebook-games {font-size:12px}
+          .scorebook-games :is(td,th) {padding:6px 2px}
+          .scorebook-games th:first-child {width:19%}
+          .scorebook-games th:nth-child(3) {width:19%}
+          .scorebook-games .report-edit {padding:5px}
+        }
+      `}</style>
+      <table aria-label="Game results" className="report-table scorebook-games">
+        <thead>
+          <tr>{['Game','Served first','Score','Received first','Time'].map(label => <th key={label} scope="col">{label}</th>)}</tr>
+        </thead>
+        <tbody>
+          {games.map((g, i) => (
+            <tr key={g.sgid} className={g.kind ? 'row-' + g.kind : undefined}>
+              <td>
+                <strong>{g.n}</strong>
+                {showStatus && <small>{g.counted ? 'Counted' : 'Not counted'}</small>}
+                {onEdit && g.counted && <button className="report-edit no-print" onClick={() => onEdit(g)}
+                  aria-label={'Correct score of game ' + g.n}>Edit</button>}
+              </td>
+              <td>{team(g.team1)}</td>
+              <td><strong>{g.s1 == null || g.s2 == null ? '—' : g.s1 + '–' + g.s2}</strong></td>
+              <td>{team(g.team2)}</td>
+              <td>{durations[i] || <span title="Untimed" aria-label="Untimed">—</span>}</td>
             </tr>
-          </thead>
-          <tbody>
-            {games.map((g, i) => (
-              <tr key={g.sgid} className={g.kind ? `row-${g.kind}` : undefined}>
-                <td className="num-left">{g.n}</td>
-                <td>{team(g.team1)}</td>
-                <td>{g.s1}</td>
-                <td>{g.s2}</td>
-                <td>{team(g.team2)}</td>
-                <td style={{fontVariantNumeric:'tabular-nums',whiteSpace:'nowrap'}}>{durations?.[i] ?? '—'}</td>
-                {onEdit && (
-                  <td className="no-print">
-                    <button className="report-edit" onClick={() => onEdit(g)} aria-label={`Correct score of game ${g.n}`}>Edit</button>
-                  </td>
-                )}
-              </tr>
-            ))}
-          </tbody>
-        </table>
-      </div>
+          ))}
+        </tbody>
+      </table>
+      {games.some(g => g.kind) &&
       <table className="report-legend" aria-label="Row colours">
         <tbody>
           <tr><td className="swatch row-close" /><td>Close game (≤2 pts)</td></tr>
           <tr><td className="swatch row-blowout" /><td>Blowout (&gt;6 pts)</td></tr>
           <tr><td className="swatch row-shutout" /><td>Shutout (0 pts)</td></tr>
         </tbody>
-      </table>
+      </table>}
     </div>
   );
 }
