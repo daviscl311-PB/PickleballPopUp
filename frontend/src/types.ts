@@ -106,11 +106,18 @@ export interface PlayerStatRow {
   closeL: number;
 }
 
+export type PlayedGame = { elapsedMs: number } & (
+  | (ReportGame & { counted: true })
+  | (Omit<ReportGame, 's1' | 's2'> & { counted: false; s1: number | null; s2: number | null })
+);
+
 export interface SessionReport {
   gid: number;
   location: string;
   gametime: string;
   status: 'scheduled' | 'in_progress' | 'completed';
+  played: PlayedGame[];
+  sessionStats: PlayerStatRow[];
   games: ReportGame[];
   stats: PlayerStatRow[];
 }
@@ -118,6 +125,6 @@ export interface SessionReport {
 export interface ResultsSummary {
   from: string;
   to: string;
-  sessions: { gid: number; location: string; gametime: string; games: number }[];
+  sessions: { gid: number; location: string; gametime: string; played: number; games: number }[];
   stats: PlayerStatRow[];
 }
