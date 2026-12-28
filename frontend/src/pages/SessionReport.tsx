@@ -38,17 +38,29 @@ export default function SessionReport() {
           <h1 className="report-title">Pickleball — {shortDate(data.gametime)}</h1>
           <div className="report-subtitle">{data.location}</div>
 
-          {data.games.length === 0 ? (
+          {data.played.length === 0 ? (
             <div className="empty-state"><div className="empty-title">No finished games in this session yet</div></div>
           ) : (
             <>
-              <TimedResults key={data.gid} report={data}
+              <p style={{textAlign:'center', marginBottom:12, fontSize:14}}>
+                <b>{data.played.length} played · {data.games.length} counted</b>
+                {data.played.length > data.games.length && <><br/>Only counted games affect official records, BAR and the leaderboard.</>}
+              </p>
+              <GameResultsTable games={data.played} durations={data.played.map(g => g.elapsedMs ? clock(g.elapsedMs) : '')}
                 onEdit={isAdmin ? g => setFixing({ sgid: g.sgid, team1: g.team1, team2: g.team2, team1score: g.s1, team2score: g.s2, createdat: '' }) : undefined}
               />
-              <h2 className="report-heading">Player Stats</h2>
+              {data.sessionStats.length > 0 && <section>
+                <h2 className="report-heading">Session only · Unofficial player stats</h2>
+                <p style={{fontSize:13}}>All games with a winner, including uncounted games. Ties and missing scores are left out.</p>
+                <PlayerStatsTable rows={data.sessionStats} highlight={username} />
+              </section>}
+              <GameTimes times={timedResults(data.played)} />
+              {data.games.length > 0 && <>
+              <h2 className="report-heading">Official player stats</h2>
               <PlayerStatsTable rows={data.stats} highlight={username} />
               {username?<SessionBpr key={JSON.stringify(data.games)} id={data.gid}/>:<Link to="/login">Sign in for daily BAR</Link>}
               <DailyMatchups key={data.gid} games={data.games} />
+              </>}
             </>
           )}
         </div>
@@ -71,20 +83,17 @@ function clock(ms: number) {
   return Math.floor(seconds / 60) + ':' + String(seconds % 60).padStart(2, '0');
 }
 
-function timedResults(games: Report['games'], timers: SubGame[]) {
-  const byId = new Map(timers.map(t => [String(t.sgid), t]));
+function timedResults(games: Report['played']) {
   const players = new Map<string, { total: number; count: number }>();
-  const rows = games.map((game, i) => {
-    const t = byId.get(String(game.sgid));
-    const elapsed = t?.startedat && t.endedat ? Date.parse(t.endedat) - Date.parse(t.startedat) : 0;
-    const ms = elapsed > 0 ? elapsed : 0;
+  const rows = games.map(game => {
+    const ms = game.elapsedMs;
     for (const name of new Set([...game.team1, ...game.team2])) {
       const p = players.get(name) ?? { total: 0, count: 0 };
       p.total += ms;
       if (ms) p.count++;
       players.set(name, p);
     }
-    return { n: i + 1, ms, left: game.team1.join(' & '), right: game.team2.join(' & '), score: game.s1 + '–' + game.s2 };
+    return { n: game.n, ms, left: game.team1.join(' & '), right: game.team2.join(' & '), score: game.s1 == null || game.s2 == null ? '—' : game.s1 + '–' + game.s2 };
   });
   const times = rows.map(r => r.ms).filter(Boolean);
   const total = times.reduce((a, b) => a + b, 0);
@@ -95,16 +104,6 @@ function timedResults(games: Report['games'], timers: SubGame[]) {
     players: Array.from(players).sort((a,b) => b[1].total - a[1].total) };
 }
 
-function TimedResults({ report, onEdit }: { report: Report; onEdit?: (game: Report['games'][number]) => void }) {
-  const { data, error, refetch } = useApi<SubGame[]>('/api/games/' + report.gid + '/subgames');
-  const times = data ? timedResults(report.games, data) : null;
-  const durations = times?.rows.map(r => r.ms ? clock(r.ms) : 'Untimed');
-  return <>
-    <GameResultsTable games={report.games} onEdit={onEdit} durations={durations} />
-    {error ? <button onClick={() => refetch()}>Retry loading game times</button> : times && <GameTimes times={times} />}
-  </>;
-}
-
 function GameTimes({ times }: { times: ReturnType<typeof timedResults> }) {
   const { rows, count, total, shortest, longest, labels, players } = times;
   if (!count) return <p>No recorded game times for this session.</p>;
@@ -113,7 +112,7 @@ function GameTimes({ times }: { times: ReturnType<typeof timedResults> }) {
   const cutoff = Math.floor((ranked[2]?.ms ?? 0) / 1000);
   return <section style={{fontVariantNumeric:'tabular-nums', marginBottom:24}}>
     <h2 className="report-heading">Game times</h2>
-    <p style={{fontSize:13,marginBottom:12}}>{count} of {rows.length} timed · Minutes:seconds from start to score entry. Untimed games excluded.</p>
+    <p style={{fontSize:13,marginBottom:12}}>{count} of {rows.length} timed · Includes uncounted games. Times are in minutes and seconds.</p>
     <div style={{display:'grid', gridTemplateColumns:'repeat(auto-fit,minmax(135px,1fr))', gap:8}}>
       {[['Court time',total,''],['Average',total/count,''],['Shortest',shortest,labels(shortest)],['Longest',longest,labels(longest)]].map(([title,ms,tag]) =>
         <div key={title} style={{padding:10,border:'1px solid #b5c7c1',borderRadius:10}}>
