@@ -48,19 +48,20 @@ export default function ProjectedLineup({players,games,id,live,canRun,reload}:{
     return <article key={key} style={{background:i?'var(--white)':'var(--green-light)',border:'1px solid var(--line)',borderRadius:12,padding:14,marginTop:10,overflowWrap:'anywhere'}}>
       <div style={{display:'flex',alignItems:'center',justifyContent:'space-between',gap:10,flexWrap:'wrap'}}>
         <div style={{flex:'1 1 180px'}}>
-          <small style={{fontWeight:700,color:'var(--green-dark)'}}>{i?'Projected '+(i+1):'Up next'} · Game {games.length+i+1}</small>
-          <div style={{fontWeight:700,fontSize:17,marginTop:5}}>{row.team1.join(' & ')} <small>vs.</small> {row.team2.join(' & ')}</div>
+          <small style={{fontWeight:700,color:'var(--green-dark)'}}>Game {games.length+i+1} · {i?'Later in rotation':'Suggested matchup'}</small>
+          <div style={{fontWeight:700,fontSize:17,marginTop:5}}><div><small style={{fontWeight:500}}>Serve first · </small>{row.team1.join(' & ')}</div>
+            <div><small style={{fontWeight:500}}>Receive first · </small>{row.team2.join(' & ')}</div></div>
           {!!row.rest.length&&<div style={{fontSize:14,marginTop:6}}>Sitting out · {row.rest.join(', ')}</div>}
         </div>
-        {live&&canRun&&<button type="button" className="btn btn-primary" style={{minHeight:44}} disabled={busy||(!data&&!error)}
-          onClick={()=>i&&!override?setConfirm(key):start(row)}>{override?'Start now':i?'Start instead':'Start game'}</button>}
+        {live&&canRun&&<button type="button" className={i&&!override?"btn btn-secondary":"btn btn-primary"} style={{minHeight:48,justifyContent:"center",whiteSpace:"normal"}} disabled={busy||(!data&&!error)}
+          onClick={()=>i&&!override?setConfirm(key):start(row)}>{override?'Start now':i?'Start instead':'Start suggested game'}</button>}
       </div>
       {override&&<div style={{marginTop:10}}>Starting this matchup early may interrupt the rotation. The lineup will adjust after you save the score. <button className="btn btn-secondary btn-sm" onClick={()=>setConfirm('')}>Cancel</button></div>}
     </article>
   }
   return <section className="card" style={{padding:16,marginBottom:16}}>
     <div style={{display:'flex',justifyContent:'space-between',alignItems:'center',gap:10,flexWrap:'wrap'}}>
-      <h2 style={{fontSize:21}}>Projected lineup</h2>
+      <h2 style={{fontSize:21}}>{live ? "Next game" : "Projected lineup"}</h2>
       {canRun&&!edit&&<button className="btn btn-secondary" disabled={busy} style={{minHeight:44}} onClick={()=>{setWarning('');setConfirm('');setEdit({roster:namesOf(players),previous:away,out:away})}}>Reset lineup</button>}
     </div>
     {warning&&<p role="alert">{warning}</p>}
@@ -77,6 +78,13 @@ export default function ProjectedLineup({players,games,id,live,canRun,reload}:{
     </div>:<>
     {!!away.length&&<p style={{marginTop:8}}>Out for now · {away.join(', ')}{canRun?' · Use Reset lineup to bring someone back.':''}</p>}
     {names.length<4?<p>Waiting for four active players to project doubles.</p>:<>
+    {!live&&<p style={{fontSize:14}}>Start the session to launch a matchup.</p>}
+    {error&&<p>Using rotation only. <button className="btn btn-secondary btn-sm" onClick={refetch}>Retry ratings</button></p>}
+    {!data&&!error?<p>Balancing teams…</p>:<>
+      {card(rows[0],0)}
+      <details><summary style={{paddingTop:14,cursor:'pointer',fontWeight:700}}>Next 5 matchups</summary>
+      {rows.slice(1).map((r,i)=>card(r,i+1))}</details>
+    </>}
     <p style={{fontSize:14,marginTop:6}}>{names.length===6?'Play two, sit one. Follow the order to keep the rotation.':names.length===4?'All four play each game.':'Longest wait first, then rotate starts and breaks.'} {data?'Teams balance skill and favor new partners and opponents.':' '}</p>
     {!!games.length&&<details style={{marginTop:10}}>
       <summary style={{cursor:'pointer',fontWeight:600,padding:'6px 0'}}>Rotation history · {games.length} games</summary>
@@ -90,13 +98,6 @@ export default function ProjectedLineup({players,games,id,live,canRun,reload}:{
       })}
       <small>Includes games marked “Not counted”. Time away counts as sitting out.</small>
     </details>}
-    {!live&&<p style={{fontSize:14}}>Start the session to launch a matchup.</p>}
-    {error&&<p>Using rotation only. <button className="btn btn-secondary btn-sm" onClick={refetch}>Retry ratings</button></p>}
-    {!data&&!error?<p>Balancing teams…</p>:<>
-      {card(rows[0],0)}
-      <details><summary style={{paddingTop:14,cursor:'pointer',fontWeight:700}}>Next 5 matchups</summary>
-      {rows.slice(1).map((r,i)=>card(r,i+1))}</details>
-    </>}
     </>}
     </>}
   </section>
