@@ -95,19 +95,21 @@ router.get("/leaderboard", async (req, res) => {
 });
 
 // Finished games in play order (event time, then the order games were started), grouped with their teams.
-async function finishedGames(where, params) {
+async function finishedGames(where, params, includeUncounted = false) {
   const { rows } = await db.query(`
-    SELECT sg.SGID AS sgid, sg.GID AS gid, sg.Team1Score AS s1, sg.Team2Score AS s2, sgp.Team AS team, u.Username AS username
+    SELECT sg.SGID AS sgid, sg.GID AS gid, sg.Team1Score AS s1, sg.Team2Score AS s2, sgp.Team AS team, u.Username AS username,
+           sg.Status = 'completed' AS counted, sg.StartedAt, sg.EndedAt
     FROM SubGames sg
     JOIN Games g ON g.GID = sg.GID
     JOIN SubGamePlayers sgp ON sgp.SGID = sg.SGID
     JOIN Users u ON u.UID = sgp.UID
-    WHERE sg.Status = 'completed' AND ${where}
+    WHERE (sg.Status = 'completed' OR ($${params.length + 1}::boolean AND sg.Status = 'uncounted')) AND ${where}
     ORDER BY g.GameTime, g.GID, sg.CreatedAt, sg.SGID, sgp.Seat NULLS LAST, u.Username
-  `, params);
+  `, [...params, includeUncounted]);
   const games = new Map();
   for (const r of rows) {
-    if (!games.has(r.sgid)) games.set(r.sgid, { sgid: r.sgid, gid: r.gid, s1: r.s1, s2: r.s2, team1: [], team2: [] });
+    if (!games.has(r.sgid)) games.set(r.sgid, { sgid: r.sgid, gid: r.gid, s1: r.s1, s2: r.s2, team1: [], team2: [],
+      counted: r.counted, elapsedMs: r.startedat && r.endedat ? Math.max(0, r.endedat - r.startedat) : 0 });
     games.get(r.sgid)[r.team === 1 ? "team1" : "team2"].push(r.username);
   }
   return [...games.values()];
@@ -118,14 +120,17 @@ router.get('/analytics',requireUser,async(req,res)=>{
   try{
     const {rows}=await db.query(`
       SELECT g.gid, to_char(g.gametime AT TIME ZONE 'UTC' AT TIME ZONE $1,'YYYY-MM-DD') AS day,
-        row_number() OVER (PARTITION BY g.gid ORDER BY sg.createdat,sg.sgid)::int AS n,
+        sg.n,
         sg.team1score AS a, sg.team2score AS b,
         array_agg(u.username ORDER BY u.username) FILTER (WHERE p.team=1) AS leftside,
         array_agg(u.username ORDER BY u.username) FILTER (WHERE p.team=2) AS rightside
-      FROM subgames sg JOIN games g ON sg.gid=g.gid
+      FROM (
+        SELECT *, row_number() OVER (PARTITION BY gid ORDER BY createdat, sgid)::int AS n
+        FROM subgames WHERE status IN ('completed','uncounted')
+      ) sg JOIN games g ON sg.gid=g.gid
       JOIN subgameplayers p ON p.sgid=sg.sgid JOIN users u ON u.uid=p.uid
       WHERE sg.status='completed'
-      GROUP BY g.gid,g.gametime,sg.sgid,sg.createdat,sg.team1score,sg.team2score
+      GROUP BY g.gid,g.gametime,sg.n,sg.sgid,sg.createdat,sg.team1score,sg.team2score
       ORDER BY g.gametime,g.gid,sg.createdat,sg.sgid`,[venueTz()]);
     res.set('Cache-Control','private, no-store').json({today:parts().ymd,games:rows});
   }catch(e){console.error(e);res.status(500).json({error:'Could not load player analytics'});}
@@ -143,9 +148,10 @@ router.get("/results", async (req, res) => {
     const day = "(g.GameTime AT TIME ZONE 'UTC' AT TIME ZONE $1)::date";
     const games = await finishedGames(`${day} BETWEEN $2 AND $3`, [venueTz(), from, to]);
     const { rows: sessions } = await db.query(`
-      SELECT g.GID AS gid, g.Location AS location, g.GameTime AS gametime, COUNT(*)::int AS games
+      SELECT g.GID AS gid, g.Location AS location, g.GameTime AS gametime,
+             COUNT(*)::int AS played, COUNT(*) FILTER (WHERE sg.Status = 'completed')::int AS games
       FROM Games g JOIN SubGames sg ON sg.GID = g.GID
-      WHERE sg.Status = 'completed' AND ${day} BETWEEN $2 AND $3
+      WHERE sg.Status IN ('completed','uncounted') AND ${day} BETWEEN $2 AND $3
       GROUP BY g.GID ORDER BY g.GameTime, g.GID
     `, [venueTz(), from, to]);
     res.json({ from, to, sessions, stats: playerStats(games) });
@@ -160,12 +166,12 @@ router.get("/:id/report", async (req, res) => {
   try {
     const { rows } = await db.query("SELECT GID AS gid, Location AS location, GameTime AS gametime, Status AS status FROM Games WHERE GID = $1", [req.params.id]);
     if (!rows[0]) return res.status(404).json({ error: "Event not found" });
-    const games = await finishedGames("g.GID = $1", [req.params.id]);
-    res.json({
-      ...rows[0],
-      games: games.map((g, i) => ({ n: i + 1, ...g, kind: classify(g.s1, g.s2) })),
-      stats: playerStats(games),
-    });
+    const all = await finishedGames("g.GID = $1", [req.params.id], true);
+    const played = all.map((g, i) => ({ ...g, n: i + 1, kind: g.counted ? classify(g.s1, g.s2) : null }));
+    const games = played.filter(g => g.counted);
+    // Session-only records ignore missing and tied scores. Official stats use counted games only.
+    const sessionStats = games.length === played.length ? [] : playerStats(played.filter(g => !scoreError(g.s1, g.s2)));
+    res.json({ ...rows[0], played, games, sessionStats, stats: playerStats(games) });
   } catch (e) {
     console.error(e);
     res.status(500).json({ error: "Server error" });
@@ -327,7 +333,7 @@ router.get("/:id/subgames", async (req, res) => {
       JOIN SubGamePlayers sgp ON SubGames.SGID = sgp.SGID
       JOIN Users ON sgp.UID = Users.UID
       WHERE SubGames.GID = $1
-      ORDER BY SubGames.CreatedAt ASC
+      ORDER BY SubGames.CreatedAt, SubGames.SGID, sgp.Seat NULLS LAST, Users.Username
     `, [req.params.id]);
 
     const grouped = {};
@@ -351,7 +357,7 @@ router.get("/:id/subgames", async (req, res) => {
       if (row.team === 2) grouped[key].team2.push(row.username);
     });
 
-    res.json(Object.values(grouped));
+    res.json(Object.values(grouped).sort((a, b) => a.createdat - b.createdat || a.sgid - b.sgid));
   } catch (e) {
     console.error(e);
     res.status(500).json({ error: "Server error" });
