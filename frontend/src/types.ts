@@ -20,14 +20,16 @@ export interface SubGame {
   sgid: number;
   team1: string[];
   team2: string[];
-  team1score: number;
-  team2score: number;
+  team1score: number | null;
+  team2score: number | null;
   createdat: string;
   startedat?: string;
   endedat?: string;
   durationminutes?: number;
-  status?: 'not_started' | 'in_progress' | 'completed';
+  status?: 'not_started' | 'in_progress' | 'completed' | 'uncounted';
 }
+
+export const wasPlayed = (g: SubGame) => g.status === 'completed' || g.status === 'uncounted';
 
 export interface Player {
   Username?: string;
