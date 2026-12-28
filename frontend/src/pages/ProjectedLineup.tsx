@@ -49,8 +49,9 @@ export default function ProjectedLineup({players,games,id,live,canRun,reload}:{
       <div style={{display:'flex',alignItems:'center',justifyContent:'space-between',gap:10,flexWrap:'wrap'}}>
         <div style={{flex:'1 1 180px'}}>
           <small style={{fontWeight:700,color:'var(--green-dark)'}}>Game {games.length+i+1} · {i?'Later in rotation':'Suggested matchup'}</small>
-          <div style={{fontWeight:700,fontSize:17,marginTop:5}}><div><small style={{fontWeight:500}}>Serve first · </small>{row.team1.join(' & ')}</div>
-            <div><small style={{fontWeight:500}}>Receive first · </small>{row.team2.join(' & ')}</div></div>
+          <div style={{fontWeight:700,fontSize:17,marginTop:5}}><div><small style={{fontWeight:500}}>Serve first · </small>{row.team1.join(' & ')}{data && <small> · {row.win}%</small>}</div>
+            <div><small style={{fontWeight:500}}>Receive first · </small>{row.team2.join(' & ')}{data && <small> · {100-row.win}%</small>}</div></div>
+          {data && <small>Estimated win chances{row.limited ? ' · Limited history' : ''}</small>}
           {!!row.rest.length&&<div style={{fontSize:14,marginTop:6}}>Sitting out · {row.rest.join(', ')}</div>}
         </div>
         {live&&canRun&&<button type="button" className={i&&!override?"btn btn-secondary":"btn btn-primary"} style={{minHeight:48,justifyContent:"center",whiteSpace:"normal"}} disabled={busy||(!data&&!error)}
