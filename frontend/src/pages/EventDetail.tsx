@@ -165,6 +165,39 @@ function MissedGame({id,players,games,onSaved}:{id:string;players:Player[];games
   </form>
 }
 
+type VisionStatus={paired:boolean,online:boolean,state:string,label:string,detail:string,sgid:number|null,videoStart:number|null,clips:{clip:string,sgid:number,status:string}[]};
+const cameraSite='https://barn-court-cam.feynylon16.chatgpt.site';
+function VisionPanel({id,compact=false,apiFetch}:{id:string;compact?:boolean;apiFetch:<T=unknown>(path:string,options?:RequestInit)=>Promise<T>}){
+  const [status,setStatus]=useState<VisionStatus|null>(null),[link,setLink]=useState(''),[error,setError]=useState(''),[busy,setBusy]=useState(false),[copied,setCopied]=useState(false);
+  useEffect(()=>{
+    let live=true,working=false;
+    async function refresh(){if(working)return;working=true;try{const r=await apiFetch<VisionStatus>('/api/games/'+id+'/vision/status');if(live)setStatus(r)}catch{if(live)setStatus(null)}finally{working=false}}
+    void refresh();const t=setInterval(refresh,2500);return()=>{live=false;clearInterval(t)};
+  },[id,apiFetch]);
+  async function pair(){
+    if(busy)return;
+    if(status?.paired&&!window.confirm('Replace the current camera pairing? The old link will no longer work.'))return;
+    setBusy(true);setError('');setCopied(false);
+    try{
+      const r=await apiFetch<{token:string}>('/api/games/'+id+'/vision/pair',{method:'POST'});
+      setLink(cameraSite+'/?role=live&event='+encodeURIComponent(id)+'#pair='+encodeURIComponent(r.token));
+    }catch(e){setError(e instanceof Error?e.message:'Could not pair camera.')}finally{setBusy(false)}
+  }
+  const label=!status?'Camera status unavailable':!status.paired?'Camera not paired':!status.online?'Camera disconnected':
+    status.state==='recording'?'● Recording':status.state==='saving'?'Saving recording':status.state==='ready'?'Camera ready':
+    status.state==='error'?'Camera needs attention':'Camera waiting';
+  const verified=status?.clips.filter(c=>c.status==='verified').length??0;
+  if(compact)return <div role="status" style={{fontSize:15,color:status?.online&&['ready','recording'].includes(status.state)?'#bef36d':'#ffda90'}}><b>BARn Vision · {label}</b>{status?.detail?' · '+status.detail:''}</div>;
+  return <section className="card" style={{padding:14,margin:'12px 0',display:'grid',gap:9}}>
+    <div style={{display:'flex',gap:8,flexWrap:'wrap',alignItems:'center',justifyContent:'space-between'}}><strong>BARn Vision · {label}</strong><small>{verified} uploaded</small></div>
+    <small>{status?.detail||'Pair the recording iPhone once for this event. Confirm starting positions to start recording; saving the final score stops it. Scores work even if the camera is offline.'}</small>
+    <div style={{display:'flex',gap:8,flexWrap:'wrap'}}><button className="btn btn-secondary" disabled={busy} onClick={()=>void pair()}>{busy?'Preparing…':status?.paired?'Re-pair camera':'Pair camera'}</button>
+      <a className="btn btn-secondary" href={cameraSite+'/?role=clips'} target="_blank" rel="noopener noreferrer">Saved videos</a></div>
+    {link&&<div style={{display:'grid',gap:8}}><small>Open this private link on the recording iPhone, sign in if required, and enable the camera. Link expires in 24 hours.</small><a className="btn btn-primary" href={link} target="_blank" rel="noopener noreferrer">Open recording camera</a><button className="btn btn-secondary" onClick={()=>void navigator.clipboard.writeText(link).then(()=>setCopied(true)).catch(()=>setError('Copy the camera link manually.'))}>{copied?'Copied':'Copy camera link'}</button></div>}
+    {error&&<p role="alert" style={{color:'var(--danger)'}}>{error}</p>}
+  </section>;
+}
+
 export default function EventDetail() {
   const { id } = useParams<{ id: string }>();
   const { username, isAdmin, apiFetch } = useAuth();
@@ -329,7 +362,7 @@ export default function EventDetail() {
     return (
       <>
         <div style={{position:"fixed",top:12,left:12,zIndex:1001}}>{remoteLink}</div>
-        <LiveGameTimer canPosition={canRun} players={players} games={subGames} subGame={activeSubGame} eventId={id!} apiFetch={apiFetch} onEndGame={isAdmin ? () => setScoringSubGame(activeSubGame) : undefined} isAdmin={isAdmin} />
+        <LiveGameTimer canPosition={canRun} players={players} games={subGames} subGame={activeSubGame} eventId={id!} apiFetch={apiFetch} onEndGame={isAdmin ? () => setScoringSubGame(activeSubGame) : undefined} isAdmin={isAdmin} vision={canRun?<VisionPanel id={id!} compact apiFetch={apiFetch}/>:undefined} />
         {scoringSubGame?.sgid === activeSubGame.sgid && (
           <ScoreEntryModal key={activeSubGame.sgid}
             subGame={scoringSubGame}
@@ -353,6 +386,7 @@ export default function EventDetail() {
 
       {remoteLink}
       </div>
+      {canRun&&!isCompleted&&<VisionPanel id={id!} apiFetch={apiFetch}/>}
       {/* Header */}
       <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'flex-start', marginBottom: 20, flexWrap: 'wrap', gap: 10 }}>
         <div>

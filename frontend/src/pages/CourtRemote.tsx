@@ -59,6 +59,14 @@ export default function CourtRemote({id,user,games,request,exit}:Props){
   const [origin,setOrigin]=useState<number|null>(()=>stored(key+'.video',null))
   const [seconds,setSeconds]=useState('0')
   const active=games.find(g=>g.status==='in_progress')
+  const [vision,setVision]=useState<{online:boolean,state:string,sgid:number|null,videoStart:number|null}|null>(null)
+  const confirmed=!!active?.opening?.confirmedAt&&!!active?.startedat
+  useEffect(()=>{
+    if(test)return;
+    let live=true,working=false;
+    async function get(){if(working)return;working=true;try{const r=await request<{online:boolean,state:string,sgid:number|null,videoStart:number|null}>('/api/games/'+id+'/vision/status');if(live)setVision(r)}catch{if(live)setVision(null)}finally{working=false}}
+    void get();const t=setInterval(get,2000);return()=>{live=false;clearInterval(t)}
+  },[id,test,request])
   const [pick,setPick]=useState<{game:string,player:string|null}|null>(null)
   const gameKey=JSON.stringify([active?.sgid,active?.team1,active?.team2])
   const selected=pick?.game===gameKey?pick:null
@@ -105,10 +113,12 @@ export default function CourtRemote({id,user,games,request,exit}:Props){
   const marks=[...new Map([...saved,...pending].map(m=>[m.marker,m])).values()].filter(m=>!m.removed).sort((a,b)=>b.tapped-a.tapped)
   const current=marks.filter(m=>m.sgid===Number(active?.sgid))
   function add(kind:string){
-    if(!active||!selected)return
+    if(!active||!selected||!confirmed)return
     if(origin!==null&&Date.now()-origin>86400000)align(null)
     const time=Date.now()
-    const m={player:selected.player,marker:crypto.randomUUID(),kind,sgid:Number(active.sgid),tapped:Math.round(time+delta.current),mine:true,video:origin===null||time-origin>86400000?null:Math.max(0,time-origin),removed:false}
+    const tapped=Math.round(time+delta.current)
+    const automatic=vision?.online&&vision.sgid===Number(active.sgid)&&vision.videoStart!=null?vision.videoStart:null
+    const m={player:selected.player,marker:crypto.randomUUID(),kind,sgid:Number(active.sgid),tapped,mine:true,video:automatic!==null?Math.max(0,tapped-automatic):origin===null||time-origin>86400000?null:Math.max(0,time-origin),removed:false}
     setPick(null)
     persist([...queue.current,m]);navigator.vibrate?.(35);void refresh()
   }
@@ -131,23 +141,25 @@ export default function CourtRemote({id,user,games,request,exit}:Props){
   }
   const last=current[0]
   return <div id="court"><style>{style}</style><section>
-    <div className="row"><button onClick={exit}>{test?'‹ Tests':'‹ Event'}</button><b>{test?<span style={{color:'#ffcb65'}}>TEST · Remote</span>:'Court Remote'}</b><strong>{active?.startedat?clock(now+delta.current-Date.parse(active.startedat)):'—'}</strong></div>
+    <div className="row"><button onClick={exit}>{test?'‹ Tests':'‹ Event'}</button><b>{test?<span style={{color:'#ffcb65'}}>TEST · Remote</span>:'Court Remote'}</b><strong>{confirmed&&active?.startedat?clock(now+delta.current-Date.parse(active.startedat)):'—'}</strong></div>
     <div className="row"><small>{active?'Game '+gameNo(Number(active.sgid)):'Waiting for a game to start'}</small>
     <small>{sync}{pending.length?' · '+pending.length+' pending':''}</small></div>
+    {!test&&<small role="status">BARn Vision · {vision?.online?vision.state==='recording'?'● Recording':vision.state==='ready'?'Camera ready':vision.state==='saving'?'Saving video':'Camera '+vision.state:'Camera offline'}</small>}
+    {active&&!confirmed&&<small>Waiting for starting positions to be confirmed.</small>}
     {warning&&<b role="alert">{warning}</b>}
     {active&&<>
       <div className="teams">{[active.team1,active.team2].map((team,i)=><div key={i}>
         <small>TEAM {i?'B':'A'}</small>
         {team.map(name=><button key={name} aria-pressed={selected?.player===name} onClick={()=>choose(name)}>{name}</button>)}
       </div>)}</div>
-      <div className="row"><b aria-live="polite">{selected?'2 · '+(selected.player??'Whole game')+' — tap action':'1 · Tap a player'}</b>
-        <button aria-pressed={selected?.player===null} onClick={()=>choose(null)}>Whole game</button></div>
+      <div className="row"><b aria-live="polite">{selected?'2 · '+(selected.player??'All players')+' — tap action':'1 · Tap a player'}</b>
+        <button aria-pressed={selected?.player===null} onClick={()=>choose(null)}>All players</button></div>
     </>}
-    <div className="pad">{kinds.map((k,n)=><button key={k} disabled={!active||!selected} style={{background:colors[n]}} onClick={()=>add(k)}>{k}<b>{current.filter(m=>m.kind===k).length}</b></button>)}</div>
+    <div className="pad">{kinds.map((k,n)=><button key={k} disabled={!active||!selected||!confirmed} style={{background:colors[n]}} onClick={()=>add(k)}>{k}<b>{current.filter(m=>m.kind===k).length}</b></button>)}</div>
     <div className="row"><span aria-live="polite">{last?(last.player?last.player+' · ':'')+last.kind+' · '+(last.video===null?'Game '+elapsed(last):'Video '+clock(last.video)):'No taps yet'}</span><button disabled={!last?.mine} onClick={()=>undo(last)}>Undo</button></div>
     {!test&&<Spotify id={id} user={user}/>}
-    <details><summary>{origin===null?'Sync video clock':'Video '+clock(now-origin)+' · Adjust'}</summary>
-    <p>Enter the elapsed seconds on your camera and tap Sync. Use 0 when you start recording. This clock runs across games and applies to future taps only.</p>
+    <details><summary>{vision?.online&&vision.sgid===Number(active?.sgid)&&vision.videoStart!=null?'Video '+clock(now+delta.current-vision.videoStart)+' · Auto sync':origin===null?'Sync video clock':'Video '+clock(now-origin)+' · Adjust'}</summary>
+    <p>Enter the elapsed seconds on your camera and tap Sync. Use 0 when you start recording. Manual sync applies only when BARn Vision has not supplied a recording timestamp.</p>
     <div className="row"><input aria-label="Video seconds" style={{width:92}} inputMode="numeric" value={seconds} onChange={e=>setSeconds(e.target.value)}/><button disabled={!/^\d{1,5}$/.test(seconds)||Number(seconds)>=86400} onClick={()=>align(Date.now()-Number(seconds)*1000)}>Sync</button><button onClick={()=>align(null)}>Game only</button></div>
     <p>Use the uncut video. Try looking 5 seconds before the tap.</p></details>
     <details><summary>Event log · {marks.length} taps</summary>

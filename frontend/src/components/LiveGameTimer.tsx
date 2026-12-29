@@ -1,4 +1,4 @@
-import { useMemo, useState, useEffect, useRef } from 'react';
+import { useMemo, useState, useEffect, useRef, type ReactNode } from 'react';
 import { project } from '../pages/rotation';
 import type { Game } from '../pages/analytics';
 import { useApi } from '../hooks/useApi';
@@ -24,10 +24,11 @@ interface LiveGameTimerProps {
   onEndGame?: () => void; // only site admins record scores; without it players see a waiting note
   isAdmin?: boolean;
   canPosition?: boolean;
+  vision?: ReactNode;
 }
 
-type MapProps = Pick<LiveGameTimerProps,'subGame'|'eventId'|'apiFetch'|'canPosition'>;
-function OpeningCourt({subGame:g,eventId,apiFetch,canPosition}:MapProps) {
+type MapProps = Pick<LiveGameTimerProps,'subGame'|'eventId'|'apiFetch'|'canPosition'> & {onConfirmed:(time:string)=>void};
+function OpeningCourt({subGame:g,eventId,apiFetch,canPosition,onConfirmed}:MapProps) {
   type MapData = NonNullable<SubGame['opening']>;
   // The camera normally sits behind the serving team. A flip applies only to this game.
   const initial:MapData = {nearTeam:1,near:[g.team1[1]??null,g.team1[0]],far:[g.team2[0],g.team2[1]??null],version:0};
@@ -44,7 +45,7 @@ function OpeningCourt({subGame:g,eventId,apiFetch,canPosition}:MapProps) {
     setBusy(true);setError('');
     try {
       const result = await apiFetch<MapData>('/api/games/'+eventId+'/subgame/'+g.sgid+'/opening',{method:'PUT',body:JSON.stringify(map)});
-      setLocal(result);edit(undefined);
+      setLocal(result);edit(undefined);if(!saved && result.confirmedAt)onConfirmed(result.confirmedAt);
     } catch(e) { setError(e instanceof Error?e.message:'Could not save positions.'); }
     finally { setBusy(false); }
   }
@@ -68,7 +69,7 @@ function OpeningCourt({subGame:g,eventId,apiFetch,canPosition}:MapProps) {
     {editing?<div>
       <p>{saved?'Editing':'Suggested'} starting spots · Tap a box to swap spots.</p>
       <button disabled={busy} onClick={()=>change({...map,nearTeam:3-map.nearTeam,near:[...map.far].reverse(),far:[...map.near].reverse()})}>Flip camera</button>
-      <button disabled={busy} className="save" onClick={confirm}>{busy?'Saving…':'Confirm positions'}</button>
+      <button disabled={busy} className="save" onClick={confirm}>{busy?'Saving…':saved?'Save corrected positions':'Confirm positions & start'}</button>
       {saved&&<button disabled={busy} onClick={()=>{edit(undefined);setError('')}}>Cancel</button>}
     </div>:<div>
       <span role="status">{saved?'✓ Starting positions saved':'Suggested starting spots'}</span>
@@ -78,8 +79,11 @@ function OpeningCourt({subGame:g,eventId,apiFetch,canPosition}:MapProps) {
   </div>;
 }
 
-export default function LiveGameTimer({ players, games, subGame, eventId, apiFetch, onEndGame, isAdmin, canPosition = isAdmin }: LiveGameTimerProps) {
+export default function LiveGameTimer({ players, games, subGame, eventId, apiFetch, onEndGame, isAdmin, canPosition = isAdmin, vision }: LiveGameTimerProps) {
   const [elapsedMs, setElapsedMs] = useState(0);
+  const [confirmed,setConfirmed]=useState<{sgid:number|string,time:string}|null>(null);
+  const localStart=confirmed?.sgid===subGame.sgid?confirmed.time:null;
+  const gameStart=subGame.opening?.confirmedAt?(subGame.startedat||subGame.opening.confirmedAt):localStart;
   const [locked, setLocked] = useState(audioLocked);
   const seen = useRef<number | null>(null); // last remote-scream count this screen has handled
 
@@ -110,15 +114,15 @@ export default function LiveGameTimer({ players, games, subGame, eventId, apiFet
   const enableSound = () => { unlockAudio(); setTimeout(() => setLocked(audioLocked()), 300); };
 
   useEffect(() => {
-    if (!subGame.startedat) return;
-    const start = new Date(subGame.startedat).getTime();
+    if (!gameStart) {setElapsedMs(0);return;}
+    const start = new Date(gameStart).getTime();
 
-    const tick = () => setElapsedMs(Date.now() - start);
+    const tick = () => setElapsedMs(Math.max(0,Date.now() - start));
 
     tick();
     const interval = setInterval(tick, 1000);
     return () => clearInterval(interval);
-  }, [subGame.startedat, subGame.sgid]);
+  }, [gameStart, subGame.sgid]);
 
   const thresholdMs = (subGame.durationminutes ?? 15) * 60 * 1000;
   const overThreshold = elapsedMs >= thresholdMs;
@@ -165,7 +169,7 @@ export default function LiveGameTimer({ players, games, subGame, eventId, apiFet
 
   // Scream once when the timer crosses the threshold (not on mid-game page loads past it).
   useEffect(() => {
-    if (overThreshold && elapsedMs < thresholdMs + 5000) void playScream();
+    if (gameStart && overThreshold && elapsedMs < thresholdMs + 5000) void playScream();
   }, [overThreshold]);
 
   const {data, error} = useApi<{games: Game[]}>('/api/games/analytics');
@@ -215,9 +219,11 @@ export default function LiveGameTimer({ players, games, subGame, eventId, apiFet
       `}</style>
       <main>
       <div className="timer" role="timer" style={{color:overThreshold ? '#ff8d80' : 'white'}}>{formatElapsed(elapsedMs)}</div>
+      {!gameStart&&<b style={{color:"#ffda90"}}>Confirm starting positions to start the game clock</b>}
+      {vision}
       <section className="current" aria-label="Current game">
         <h1>Playing now{lineup && ' · Game ' + lineup.number}</h1>
-        <OpeningCourt key={subGame.sgid} subGame={subGame} eventId={eventId} apiFetch={apiFetch} canPosition={canPosition}/>
+        <OpeningCourt key={subGame.sgid} subGame={subGame} eventId={eventId} apiFetch={apiFetch} canPosition={canPosition} onConfirmed={time=>setConfirmed({sgid:subGame.sgid,time})}/>
         {lineup && <div className="bench"><b>Resting now · </b>{lineup.rest.join(', ') || 'Nobody'}</div>}
       </section>
       <div className="actions">
