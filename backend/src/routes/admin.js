@@ -230,6 +230,12 @@ function changeCourt(c, b) {
       const { marker, sgid, kind, player, tapped, video } = m;
       c.marks.push({ marker, sgid, kind, player, tapped, video:video ?? null, removed:!!m.removed, mine:true });
     }
+  } else if (b.action === "opening") {
+    check(active && active.sgid === b.sgid, "No matching test game");
+    const opening = require("./games").nextOpening(b.opening,active);
+    check(opening, "Check the starting positions and try again.");
+    active.opening = opening;
+    c.rev++;
   } else if (b.action === "scream") {
     check(active && active.sgid === b.sgid, "No matching test game");
     c.count++;
