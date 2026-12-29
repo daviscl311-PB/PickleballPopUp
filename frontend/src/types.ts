@@ -79,7 +79,16 @@ export interface UserProfile {
 // Scorekeeping report (format of the sponsor's monthly PDF)
 export type GameKind = 'close' | 'blowout' | 'shutout' | null;
 
+export const startLabels = {
+  first:'First server', partner:'First server’s partner', receiving:'Receiving team',
+  left:'Left facing the net', right:'Right facing the net',
+  farLeft:'Far left', farRight:'Far right', nearLeft:'Near left', nearRight:'Near right'
+};
+export type StartKey = keyof typeof startLabels;
+export type CourtStart = {player:string;role:StartKey;side:StartKey;box:StartKey};
+
 export interface ReportGame {
+  starts?: CourtStart[];
   n: number;
   sgid: number;
   team1: string[];
@@ -90,6 +99,7 @@ export interface ReportGame {
 }
 
 export interface PlayerStatRow {
+  starts?: Partial<Record<StartKey,{n:number;w:number;diff:number}>>;
   player: string;
   w: number;
   l: number;
