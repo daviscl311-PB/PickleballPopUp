@@ -185,4 +185,91 @@ router.post("/run-scheduler", async (_req, res) => {
   } catch (e) { fail(res, e); }
 });
 
+// Test games belong to one admin. They never enter live game, player, marker or notification tables.
+const emptyCourt = (rev = 0) => ({ epoch:rev, rev, roster:[], games:[], count:0, marks:[] });
+const viewCourt = ({ marks, ...court }) => court;
+let ready;
+router.use("/practice", async (req, res, next) => {
+  try {
+    ready ??= db.query("CREATE TABLE IF NOT EXISTS PracticeCourts (uid INTEGER PRIMARY KEY REFERENCES Users(uid) ON DELETE CASCADE, state JSONB NOT NULL)");
+    await ready;
+    res.set("Cache-Control", "no-store");
+    next();
+  } catch (e) { ready = null; fail(res, e); }
+});
+
+router.get(["/practice", "/practice/markers"], async (req, res) => {
+  try {
+    const { rows } = await db.query("SELECT state FROM PracticeCourts WHERE uid=$1", [req.user.uid]);
+    const court = rows[0]?.state || emptyCourt();
+    res.json(req.path.endsWith("/markers") ? { rows:court.marks.filter(m => !m.removed), now:Date.now() } : viewCourt(court));
+  } catch (e) { fail(res, e); }
+});
+
+function changeCourt(c, b) {
+  const check = (ok, message) => { if (!ok) throw new AccountError(400, message); };
+  const active = c.games.find(g => g.status === "in_progress");
+  const now = new Date().toISOString();
+  // Every reset retires the previous remote queue. Delayed taps can still sync across games within a test.
+  const tap = b.action === "mark";
+  if (b.epoch !== c.epoch || (!tap && b.rev !== c.rev)) throw new AccountError(409, "Test games changed. Refresh and try again.");
+  if (b.action === "reset") return emptyCourt(c.rev + 1);
+  if (tap) {
+    const m = b.mark;
+    const g = c.games.find(x => x.sgid === m?.sgid);
+    check(g && typeof m.marker === "string" && /^[a-f0-9-]{36}$/i.test(m.marker) &&
+      ["Body Bag","Net Cord","Outburst","Great Rally","Winner","Replay"].includes(m.kind) &&
+      (m.player == null || [...g.team1,...g.team2].includes(m.player)) &&
+      (m.video == null || (Number.isInteger(m.video) && m.video >= 0 && m.video <= 86400000)), "Invalid marker");
+    check(Number.isInteger(m.tapped) && m.tapped >= Date.parse(g.startedat)-5000 &&
+      m.tapped <= (g.endedat ? Date.parse(g.endedat) : Date.now())+5000, "Check game time");
+    const old = c.marks.find(x => x.marker === m.marker);
+    if (old) { if (m.removed) old.removed = true; }
+    else {
+      check(c.marks.length < 500, "Reset test games before adding more taps.");
+      const { marker, sgid, kind, player, tapped, video } = m;
+      c.marks.push({ marker, sgid, kind, player, tapped, video:video ?? null, removed:!!m.removed, mine:true });
+    }
+  } else if (b.action === "scream") {
+    check(active && active.sgid === b.sgid, "No matching test game");
+    c.count++;
+  } else if (b.action === "start") {
+    check(!active && c.games.length < 50, active ? "A test game is already running." : "Reset the test session after 50 games.");
+    if (!c.roster.length) {
+      const r = b.roster;
+      check(Array.isArray(r) && r.length >= 2 && r.length <= 12 && r.every(n => cleanUsername(n) && cleanUsername(n) === n) &&
+        new Set(r.map(n => n.toLowerCase())).size === r.length, "Use 2 to 12 different player names.");
+      c.roster = r;
+    }
+    const { team1, team2, durationMinutes } = b;
+    check(Array.isArray(team1) && Array.isArray(team2) && [1,2].includes(team1.length) && team1.length === team2.length &&
+      new Set([...team1,...team2]).size === team1.length*2 && [...team1,...team2].every(n => c.roster.includes(n)), "Choose two valid teams.");
+    check(Number.isInteger(durationMinutes) && durationMinutes >= 1 && durationMinutes <= 180, "Choose 1 to 180 minutes.");
+    c.games.push({ sgid:-(++c.rev), team1, team2, team1score:null, team2score:null, status:"in_progress",
+      createdat:now, startedat:now, durationminutes:durationMinutes });
+    c.count = 0;
+  } else if (b.action === "end") {
+    check(active && active.sgid === b.sgid, "No matching test game");
+    const { team1score, team2score } = b;
+    check((team1score == null && team2score == null) || [team1score,team2score].every(n => Number.isInteger(n) && n >= 0 && n <= 99), "Enter both scores or leave both blank.");
+    Object.assign(active, { team1score:team1score ?? null, team2score:team2score ?? null, status:"uncounted", endedat:now });
+    c.rev++;
+  } else throw new AccountError(400, "Unknown test action");
+  return c;
+}
+
+router.post("/practice", async (req, res) => {
+  try {
+    const uid = req.user.uid;
+    const result = await db.transaction(async tx => {
+      await tx.query("INSERT INTO PracticeCourts(uid,state) VALUES ($1,$2) ON CONFLICT DO NOTHING", [uid,JSON.stringify(emptyCourt())]);
+      const { rows } = await tx.query("SELECT state FROM PracticeCourts WHERE uid=$1 FOR UPDATE", [uid]);
+      const updated = changeCourt(rows[0].state, req.body || {});
+      await tx.query("UPDATE PracticeCourts SET state=$2 WHERE uid=$1", [uid,JSON.stringify(updated)]);
+      return viewCourt(updated);
+    });
+    res.json(result);
+  } catch (e) { fail(res, e); }
+});
+
 module.exports = router;
