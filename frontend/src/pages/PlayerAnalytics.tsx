@@ -1,3 +1,4 @@
+import {startLabels,type StartKey} from '../types'
 import {BarTrends,BarProfile,useTrendScroll} from './BarTrends'
 import {barHistory} from './barHistory'
 import {performance,carryWinners} from './bpr'
@@ -250,6 +251,45 @@ function Awards({rankings,pairs,vs,limits,open,person}:{rankings:RecordRow[];pai
     </section>
   </>
 }
+function StartProfile({xs,person,open}:{xs:Entry[];person:string;open:Open}){
+  const groups=new Map<StartKey,Entry[]>()
+  let tracked=0
+  for(const x of xs){
+    const p=x.g.starts?.find(s=>s.player===person)
+    if(!p)continue
+    tracked++
+    for(const k of [p.role,p.side,p.box]){
+      if(!groups.has(k))groups.set(k,[])
+      groups.get(k)!.push(x)
+    }
+  }
+  function cell(k:StartKey,box=false){
+    const list=groups.get(k)||empty,r=stats(list)
+    const title=startLabels[k]
+    const detail=r.n?r.n+(r.n===1?' game':' games')+' · '+r.record+' · '+signed(r.margin)+' avg':'No starts'
+    if(!box)return <Line key={k} title={title} detail={detail} xs={list} open={open}/>
+    return <button disabled={!r.n} style={{padding:'10px 4px',background:k.startsWith('far')?'#e0eff5':'#e5f2e6'}}
+      onClick={()=>open(title+' · Camera view',list)}>
+      <b>{title}</b><strong style={{display:'block',fontSize:22}}>{percent(r.win)}</strong>
+      <small>{detail}</small>
+    </button>
+  }
+  return <section className="pa-box">
+    <h2>First server & starting positions</h2>
+    <small>{tracked} of {xs.length} games with confirmed starts. {tracked?'Tap for scores. Each record shows wins, losses and average point differential.':'Tap Confirm positions during a game to start tracking.'}</small>
+    {tracked>0&&<>
+      {cell('first')}{cell('partner')}{cell('receiving')}
+      {cell('left')}{cell('right')}
+      <div style={{display:'grid',gridTemplateColumns:'1fr 1fr',gap:2,background:'white',borderRadius:10,overflow:'hidden'}}>
+        {cell('farLeft',true)}{cell('farRight',true)}
+        <div style={{gridColumn:'1 / -1',textAlign:'center',background:'#163b35',color:'white',fontSize:12,letterSpacing:2}}>NET</div>
+        {cell('nearLeft',true)}{cell('nearRight',true)}
+      </div>
+      <small>The diagram shows the camera view at the start. Facing the net, a far-side player’s left is the camera’s right.</small>
+    </>}
+  </section>
+}
+
 function Dashboard({games,today}:{games:Game[];today:string}){
   const {username}=useAuth()
   const [selected,pick]=useState(username||'')
@@ -321,6 +361,7 @@ function Dashboard({games,today}:{games:Game[];today:string}){
     {tab==='Profile'&&<>
       <RecordCard title={person} xs={xs} open={open}/>
       <BarProfile data={barData} go={()=>go("Trends")}/>
+      <StartProfile xs={xs} person={person} open={open}/>
       <div className="pa-columns"><section className="pa-box"><h2>Partners</h2>
         {highlight('Most frequent',ps,'most')}{highlight('Best win rate',ps,'best')}{highlight('Lowest win rate',ps,'low')}{highlight('Best chemistry',ps,'chem')}
         <button className="pa-more" onClick={()=>go('Partners')}>All partners & heat map →</button>
