@@ -262,6 +262,7 @@ async function report(date){
 async function init(){
   await db.query(`ALTER TABLE Users ADD COLUMN IF NOT EXISTS DailyRecapPhone TEXT;
     ALTER TABLE Users ADD COLUMN IF NOT EXISTS RecapDeclined BOOLEAN NOT NULL DEFAULT FALSE,
+      ADD COLUMN IF NOT EXISTS SmsPausedBy INTEGER,
       ADD COLUMN IF NOT EXISTS RecapConfirmedBy INTEGER,
       ADD COLUMN IF NOT EXISTS RecapConfirmedAt TIMESTAMPTZ;
     CREATE TABLE IF NOT EXISTS RecapCovers(edition TEXT PRIMARY KEY,token TEXT UNIQUE NOT NULL,picture BYTEA NOT NULL,
@@ -278,6 +279,12 @@ async function init(){
       ClaimedAt TIMESTAMPTZ DEFAULT NOW(), PRIMARY KEY(PlayDate,PlayerId));
     CREATE OR REPLACE FUNCTION clear_daily_consent() RETURNS trigger LANGUAGE plpgsql AS $$
     BEGIN
+      -- Only an admin pause keeps the existing recap preference. STOP, even during a pause, revokes it.
+      IF OLD.SmsOptIn AND NOT NEW.SmsOptIn AND NEW.SmsPausedBy IS NOT NULL
+         AND OLD.PhoneNumber IS NOT DISTINCT FROM NEW.PhoneNumber THEN
+        RETURN NEW;
+      END IF;
+      NEW.SmsPausedBy := NULL;
       IF NOT NEW.SmsOptIn OR OLD.PhoneNumber IS DISTINCT FROM NEW.PhoneNumber THEN
         IF OLD.DailyRecapPhone IS NOT NULL THEN NEW.RecapDeclined := TRUE; END IF;
         NEW.DailyRecapPhone := NULL;
