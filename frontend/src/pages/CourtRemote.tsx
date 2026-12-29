@@ -9,7 +9,7 @@ import type {SubGame} from '../types'
 import type {Game as PastGame} from './analytics'
 import {project} from './rotation'
 
-type Game={sgid:number|string,status?:string,startedat?:string|null,team1:string[],team2:string[]}
+type Game={opening?:SubGame['opening'],sgid:number|string,status?:string,startedat?:string|null,team1:string[],team2:string[]}
 type Mark={player?:string|null,marker:string,sgid:number,kind:string,tapped:number,video:number|null,mine:boolean,removed?:boolean}
 type Props={id:string,user:string,games:Game[],request:<T>(path:string,opts?:RequestInit)=>Promise<T>,exit:()=>void}
 const kinds=['Body Bag','Net Cord','Outburst','Great Rally','Winner','Replay']
@@ -119,10 +119,15 @@ export default function CourtRemote({id,user,games,request,exit}:Props){
     setOrigin(value)
     try{localStorage.setItem(key+'.video',JSON.stringify(value))}catch{warn('Video sync will reset on reload.')}
   }
-  function download(){
+  function download(positions=false){
     const csvName=(s:string)=>'"'+(/^[\s]*[=+@-]/.test(s)?"'":'')+s.replace(/"/g,'""')+'"'
-    const csv=['Game,Game ID,Player,Event,UTC,Game elapsed,Video elapsed,Video milliseconds,Sync',...marks.slice().reverse().map(m=>[gameNo(m.sgid),m.sgid,csvName(m.player??""),m.kind,new Date(m.tapped).toISOString(),elapsed(m),m.video===null?'':clock(m.video),m.video??'',pending.some(p=>p.marker===m.marker)?'Pending':'Saved'].join(','))].join('\r\n')
-    const a=document.createElement('a');a.href=URL.createObjectURL(new Blob([csv],{type:'text/csv'}));a.download='Court-'+id+'.csv';a.click();setTimeout(()=>URL.revokeObjectURL(a.href),30000)
+    const csv=positions?['Game,Game ID,Start UTC,Status,Serving end,Near left,Near right,Far left,Far right,Confirmed UTC',
+      ...games.map((g,i)=>{
+        const p=g.opening
+        return [i+1,g.sgid,g.startedat??'',p?'Confirmed':'Unconfirmed',p?(p.nearTeam===1?'Near':'Far'):'',
+          ...[...p?.near??[null,null],...p?.far??[null,null]].map(n=>csvName(n??'')),p?.confirmedAt??''].join(',')
+      })].join('\r\n'):['Game,Game ID,Player,Event,UTC,Game elapsed,Video elapsed,Video milliseconds,Sync',...marks.slice().reverse().map(m=>[gameNo(m.sgid),m.sgid,csvName(m.player??""),m.kind,new Date(m.tapped).toISOString(),elapsed(m),m.video===null?'':clock(m.video),m.video??'',pending.some(p=>p.marker===m.marker)?'Pending':'Saved'].join(','))].join('\r\n')
+    const a=document.createElement('a');a.href=URL.createObjectURL(new Blob([csv],{type:'text/csv'}));a.download=(positions?'Positions-':'Court-')+id+'.csv';a.click();setTimeout(()=>URL.revokeObjectURL(a.href),30000)
   }
   const last=current[0]
   return <div id="court"><style>{style}</style><section>
@@ -148,7 +153,8 @@ export default function CourtRemote({id,user,games,request,exit}:Props){
     <details><summary>Event log · {marks.length} taps</summary>
     <p>{kinds.map(k=>k+' '+marks.filter(m=>m.kind===k).length).join(' · ')}</p>
     {[...new Set(marks.map(m=>m.player).filter(Boolean))].map(name=><p key={name}><b>{name}</b> · {kinds.map(k=>[k,marks.filter(m=>m.player===name&&m.kind===k).length] as const).filter(([,n])=>n).map(([k,n])=>k+' '+n).join(' · ')}</p>)}
-    <button disabled={!marks.length} onClick={download}>Export CSV</button>
+    <button disabled={!marks.length} onClick={()=>download()}>Export CSV</button>
+    <button disabled={!games.length} onClick={()=>download(true)}>Export starting positions</button>
     {marks.map(m=><p key={m.marker}><b>G{gameNo(m.sgid)} · {m.player?m.player+' · ':''}{m.kind}</b> · {new Date(m.tapped).toLocaleTimeString()}<br/><small>Game {elapsed(m)} {m.video!==null?' · Video '+clock(m.video):''}</small> {m.mine&&<button onClick={()=>{if(confirm('Remove this tap?'))undo(m)}}>Remove</button>}</p>)}
     </details>
   </section></div>
@@ -281,6 +287,10 @@ export function TestCourt(){
     const body=JSON.parse(String(opts.body||'{}'))
     if(path===base+'/markers')return post?await send('mark',{mark:body}) as T:apiFetch<T>(endpoint+'/markers')
     if(path===base+'/scream'&&active)return post?await send('scream',{sgid:active.sgid}) as T:apiFetch<T>(endpoint)
+    if(opts.method==='PUT'&&active&&path===base+'/subgame/'+active.sgid+'/opening'){
+      const r=await send('opening',{sgid:active.sgid,opening:body})
+      return r.games.find(g=>g.sgid===active.sgid)!.opening as T
+    }
     if(post&&path===base+'/startgame')return await send('start',{...body,roster}) as T
     if(post&&active&&path==='/api/games/subgame/'+active.sgid+'/uncounted')return await send('end',{...body,sgid:active.sgid}) as T
     throw Error('Unavailable in test mode.')
