@@ -17,6 +17,7 @@ export interface Game {
 }
 
 export interface SubGame {
+  opening?: { nearTeam:number; near:(string|null)[]; far:(string|null)[]; version:number; confirmedAt?:string } | null;
   sgid: number;
   team1: string[];
   team2: string[];
