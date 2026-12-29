@@ -1,4 +1,5 @@
-export type Game={gid:number;day:string;n:number;a:number;b:number;leftside:string[]|null;rightside:string[]|null}
+import type {CourtStart} from '../types'
+export type Game={starts?:CourtStart[];gid:number;day:string;n:number;a:number;b:number;leftside:string[]|null;rightside:string[]|null}
 export type Entry={g:Game;forTeam:string[];against:string[];mate:string;win:boolean;pf:number;pa:number;serve:boolean;expected:number;opp:number;rating:number;before:number;slot:number;count:number;afterLoss:boolean;change:boolean;expectedMate:number}
 export const sum=(xs:number[])=>xs.reduce((a,b)=>a+b,0)
 export const avg=(xs:number[])=>xs.length?sum(xs)/xs.length:NaN
