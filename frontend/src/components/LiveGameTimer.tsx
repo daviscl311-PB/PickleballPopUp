@@ -29,13 +29,8 @@ interface LiveGameTimerProps {
 type MapProps = Pick<LiveGameTimerProps,'subGame'|'eventId'|'apiFetch'|'canPosition'>;
 function OpeningCourt({subGame:g,eventId,apiFetch,canPosition}:MapProps) {
   type MapData = NonNullable<SubGame['opening']>;
-  const pref = 'camera.end.'+(eventId.startsWith('test-')?'test':'live');
-  const [initial] = useState<MapData>(() => {
-    let nearTeam = 1;
-    try { if(localStorage.getItem(pref)==='2') nearTeam=2; } catch {}
-    const [a,b] = nearTeam===1 ? [g.team1,g.team2] : [g.team2,g.team1];
-    return {nearTeam,near:[a[1]??null,a[0]],far:[b[0],b[1]??null],version:0};
-  });
+  // The camera normally sits behind the serving team. A flip applies only to this game.
+  const initial:MapData = {nearTeam:1,near:[g.team1[1]??null,g.team1[0]],far:[g.team2[0],g.team2[1]??null],version:0};
   const [local,setLocal] = useState<MapData>();
   const [draft,edit] = useState<MapData>();
   const [busy,setBusy] = useState(false);
@@ -50,7 +45,6 @@ function OpeningCourt({subGame:g,eventId,apiFetch,canPosition}:MapProps) {
     try {
       const result = await apiFetch<MapData>('/api/games/'+eventId+'/subgame/'+g.sgid+'/opening',{method:'PUT',body:JSON.stringify(map)});
       setLocal(result);edit(undefined);
-      try { localStorage.setItem(pref,String(result.nearTeam)); } catch {}
     } catch(e) { setError(e instanceof Error?e.message:'Could not save positions.'); }
     finally { setBusy(false); }
   }
@@ -58,10 +52,14 @@ function OpeningCourt({subGame:g,eventId,apiFetch,canPosition}:MapProps) {
     const serving = (key==='near')===(map.nearTeam===1);
     return <div className={serving?'servers':'receivers'}>
       <b>{key==='near'?'Near':'Far'} · {serving?'Serving first':'Receiving first'}</b>
-      <div className="boxes">{map[key].map((name,i)=>
-        <button key={i} disabled={!editing||busy} aria-label={key+' '+(i?'right':'left')+' · '+(name||'Empty')}
-          onClick={()=>change({...map,[key]:[...map[key]].reverse()})}>{name||'—'}</button>
-      )}</div>
+      <div className="boxes">{map[key].map((name,i)=>{
+        const first = serving && !!name && (g.team1.length===1 || i===(key==='near'?1:0));
+        return <button key={i} disabled={!editing||busy} className={first?'first-server':undefined}
+          aria-label={key+' '+(i?'right':'left')+' · '+(name||'Empty')+(first?' · First server':'')}
+          onClick={()=>change({...map,[key]:[...map[key]].reverse()})}>
+          {name||'—'}{first&&<span>First server</span>}
+        </button>;
+      })}</div>
     </div>;
   }
   return <div className="opening">
@@ -185,8 +183,8 @@ export default function LiveGameTimer({ players, games, subGame, eventId, apiFet
     <div id="liveCourt">
       <style>{`
         #liveCourt {position:fixed;inset:0;z-index:1000;background:var(--charcoal);color:white;overflow:auto;text-align:center}
-        #liveCourt main {min-height:100%;display:flex;flex-direction:column;justify-content:center;gap:clamp(7px,1.3vh,18px);padding:64px 3vw 16px;margin:auto;max-width:1180px}
-        #liveCourt .timer {font:800 clamp(56px,min(20vw,14vh),180px)/1 var(--font-display);font-variant-numeric:tabular-nums}
+        #liveCourt main {min-height:100%;display:flex;flex-direction:column;justify-content:center;gap:clamp(6px,1vh,18px);padding:64px 3vw 8px;margin:auto;max-width:1180px}
+        #liveCourt .timer {font:800 clamp(56px,min(20vw,13vh),180px)/1 var(--font-display);font-variant-numeric:tabular-nums}
         #liveCourt .current {background:#153e33;border:2px solid #bef36d;border-radius:17px;padding:clamp(8px,1.4vh,20px) 2vw}
         #liveCourt h1 {display:inline-block;background:#bef36d;color:#102c22;font-size:clamp(16px,2.2vw,28px);padding:5px 16px;border-radius:6px;letter-spacing:.045em;line-height:1.35;text-transform:uppercase}
         #liveCourt .opening {margin:7px auto;max-width:780px;font-size:clamp(14px,1.7vw,19px);line-height:1.25}
@@ -199,6 +197,8 @@ export default function LiveGameTimer({ players, games, subGame, eventId, apiFet
         #liveCourt .boxes button {background:none;margin:0;font-size:clamp(23px,min(5.6vw,5.4vh),55px);line-height:1.05;padding:2px 5px 8px;overflow-wrap:anywhere;border-radius:0}
         #liveCourt .boxes button+button {border-left:2px solid white}
         #liveCourt .boxes button:disabled {cursor:default;opacity:1;color:white;-webkit-text-fill-color:white}
+        #liveCourt .boxes .first-server {background:#ffda681f;box-shadow:inset 0 0 0 3px #ffda68;padding:6px}
+        #liveCourt .first-server span {display:block;width:fit-content;margin:3px auto 0;padding:2px 9px;border-radius:12px;background:#ffda68;color:#14271d;-webkit-text-fill-color:#14271d;font:800 clamp(11px,1.3vw,16px)/1.15 var(--font-body);letter-spacing:.06em;text-transform:uppercase}
         #liveCourt .boxes button:enabled:active {background:#ffffff30}
         #liveCourt .opening .save {background:#bef36d;color:#112d25}
         #liveCourt .net {background:#11282d;border-block:2px solid white;font:bold 11px/18px system-ui;letter-spacing:.25em;color:#dfebeb}
