@@ -1,4 +1,13 @@
 import {useEffect,useRef,useState} from 'react';
+import {Link,useLocation,useNavigate} from 'react-router-dom'
+import {useAuth} from '../context/AuthContext'
+import {useApi} from '../hooks/useApi'
+import LiveGameTimer from '../components/LiveGameTimer'
+import TeamPickerModal from '../components/TeamPickerModal'
+import ScoreEntryModal from '../components/ScoreEntryModal'
+import type {SubGame} from '../types'
+import type {Game as PastGame} from './analytics'
+import {project} from './rotation'
 
 type Game={sgid:number|string,status?:string,startedat?:string|null,team1:string[],team2:string[]}
 type Mark={player?:string|null,marker:string,sgid:number,kind:string,tapped:number,video:number|null,mine:boolean,removed?:boolean}
@@ -39,6 +48,7 @@ const style=`
 @media(orientation:landscape) and (max-height:550px){#court .pad{grid-template-columns:repeat(3,1fr)}#court .pad button{min-height:66px}#court section{gap:5px}}
 `
 export default function CourtRemote({id,user,games,request,exit}:Props){
+  const test=id.startsWith('test-')
   const key='court.v1.'+id+'.'+user, url='/api/games/'+id+'/markers'
   const [now,setNow]=useState(Date.now), delta=useRef(0)
   const [sync,setSync]=useState('Connecting…')
@@ -116,7 +126,7 @@ export default function CourtRemote({id,user,games,request,exit}:Props){
   }
   const last=current[0]
   return <div id="court"><style>{style}</style><section>
-    <div className="row"><button onClick={exit}>‹ Event</button><b>Court Remote</b><strong>{active?.startedat?clock(now+delta.current-Date.parse(active.startedat)):'—'}</strong></div>
+    <div className="row"><button onClick={exit}>{test?'‹ Tests':'‹ Event'}</button><b>{test?<span style={{color:'#ffcb65'}}>TEST · Remote</span>:'Court Remote'}</b><strong>{active?.startedat?clock(now+delta.current-Date.parse(active.startedat)):'—'}</strong></div>
     <div className="row"><small>{active?'Game '+gameNo(Number(active.sgid)):'Waiting for a game to start'}</small>
     <small>{sync}{pending.length?' · '+pending.length+' pending':''}</small></div>
     {warning&&<b role="alert">{warning}</b>}
@@ -130,7 +140,7 @@ export default function CourtRemote({id,user,games,request,exit}:Props){
     </>}
     <div className="pad">{kinds.map((k,n)=><button key={k} disabled={!active||!selected} style={{background:colors[n]}} onClick={()=>add(k)}>{k}<b>{current.filter(m=>m.kind===k).length}</b></button>)}</div>
     <div className="row"><span aria-live="polite">{last?(last.player?last.player+' · ':'')+last.kind+' · '+(last.video===null?'Game '+elapsed(last):'Video '+clock(last.video)):'No taps yet'}</span><button disabled={!last?.mine} onClick={()=>undo(last)}>Undo</button></div>
-    <Spotify id={id} user={user}/>
+    {!test&&<Spotify id={id} user={user}/>}
     <details><summary>{origin===null?'Sync video clock':'Video '+clock(now-origin)+' · Adjust'}</summary>
     <p>Enter the elapsed seconds on your camera and tap Sync. Use 0 when you start recording. This clock runs across games and applies to future taps only.</p>
     <div className="row"><input aria-label="Video seconds" style={{width:92}} inputMode="numeric" value={seconds} onChange={e=>setSeconds(e.target.value)}/><button disabled={!/^\d{1,5}$/.test(seconds)||Number(seconds)>=86400} onClick={()=>align(Date.now()-Number(seconds)*1000)}>Sync</button><button onClick={()=>align(null)}>Game only</button></div>
@@ -218,5 +228,117 @@ function Spotify({id,user}:{id:string,user:string}){
     {ready?<div className="music">{[['previous','Prev'],['play','Play'],['pause','Pause'],['next','Next'],['-','Vol−'],['+','Vol+']].map(([c,label])=><button key={c} disabled={busy} onClick={()=>control(c)}>{label}</button>)}</div>
     :<small>Start Spotify Premium on this phone or speaker, then connect to control playback.</small>}
     {message&&<p role="status">{message}</p>}
+  </div>
+}
+
+type TestRoom={epoch:number,rev:number,roster:string[],games:SubGame[],count:number}
+const endpoint='/api/admin/practice'
+const phone='/practice?remote=1'
+export function TestCourt(){
+  const {username,isAdmin,apiFetch}=useAuth()
+  const navigate=useNavigate()
+  const remote=new URLSearchParams(useLocation().search).get('remote')==='1'
+  const [room,setRoom]=useState<TestRoom>()
+  const [names,setNames]=useState('Cliff, Dan, Tom, Barry, Chad, Scott')
+  const [dialog,setDialog]=useState<number>()
+  const [problem,setProblem]=useState('')
+  const [offline,setOffline]=useState(false)
+  const [busy,setBusy]=useState(false)
+  const [copied,setCopied]=useState(false)
+  const {data}=useApi<{games:PastGame[]}>(isAdmin&&!remote?'/api/games/analytics':'')
+  const accept=(r:TestRoom)=>setRoom(old=>!old||r.rev>old.rev||r.rev===old.rev&&r.count>old.count?r:old)
+  useEffect(()=>{
+    if(!isAdmin)return
+    let stopped=false
+    async function poll(){
+      try{
+        const r=await apiFetch<TestRoom>(endpoint)
+        if(!stopped){accept(r);setOffline(false)}
+      }catch{if(!stopped)setOffline(true)}
+    }
+    void poll()
+    const timer=setInterval(poll,2500)
+    return ()=>{stopped=true;clearInterval(timer)}
+  },[isAdmin,apiFetch])
+  if(!isAdmin)return <p>Sign in as an admin to run test games.</p>
+  if(!room)return <p role="status">{offline?'Cannot load test games. Retrying…':'Opening test games…'}</p>
+  const {epoch,rev,games}=room
+  const id='test-'+epoch
+  const roster=room.roster.length?room.roster:names.split(',').map(n=>n.trim()).filter(Boolean)
+  const players=roster.map(username=>({username}))
+  const active=games.find(g=>g.status==='in_progress')
+  const close=()=>setDialog(undefined)
+  async function send(action:string,fields:object={}){
+    const body=JSON.stringify({...fields,action,epoch,rev})
+    const r=await apiFetch<TestRoom>(endpoint,{method:'POST',body})
+    accept(r)
+    return r
+  }
+  // Reuse the live controls, but only allow operations on the private test endpoint.
+  async function request<T>(path:string,opts:RequestInit={}):Promise<T>{
+    const base='/api/games/'+id
+    const post=opts.method==='POST'
+    const body=JSON.parse(String(opts.body||'{}'))
+    if(path===base+'/markers')return post?await send('mark',{mark:body}) as T:apiFetch<T>(endpoint+'/markers')
+    if(path===base+'/scream'&&active)return post?await send('scream',{sgid:active.sgid}) as T:apiFetch<T>(endpoint)
+    if(post&&path===base+'/startgame')return await send('start',{...body,roster}) as T
+    if(post&&active&&path==='/api/games/subgame/'+active.sgid+'/uncounted')return await send('end',{...body,sgid:active.sgid}) as T
+    throw Error('Unavailable in test mode.')
+  }
+  if(remote)return <CourtRemote key={id} id={id} user={username!} games={games} request={request} exit={()=>navigate('/practice',{replace:true})}/>
+  async function run(action:string,fields?:object){
+    setProblem('');setBusy(true)
+    try{await send(action,fields);close()}
+    catch(e){setProblem(e instanceof Error?e.message:'Please try again.')}
+    finally{setBusy(false)}
+  }
+  async function copy(){
+    try{await navigator.clipboard.writeText(location.origin+phone);setCopied(true)}
+    catch{prompt('Copy the test remote link',location.origin+phone)}
+  }
+  const valid=roster.length>=2&&roster.length<=12&&new Set(roster.map(n=>n.toLowerCase())).size===roster.length&&roster.every(n=>n.length<=30)
+  const next=valid&&!active&&roster.length>=4?project(roster,games,data?.games??[],-1,1)[0]:null
+  return <div className="practice" style={{maxWidth:640,margin:'auto',overflowWrap:'anywhere'}}>
+    <style>{'.practice .modal-backdrop{z-index:1100}.practice .modal{max-height:92dvh;overflow:auto}.practice .modal-title:before{content:"TEST";color:#573400;background:#ffda90;padding:4px 7px;margin-right:8px;font:700 13px system-ui;vertical-align:middle}.practice .card{padding:18px;margin-bottom:14px}.practice .tools{display:flex;gap:10px;flex-wrap:wrap;margin-top:14px}.practice .btn{min-height:44px}'}</style>
+    {active?<>
+      <Link to={phone} className="btn" style={{position:'fixed',top:12,left:10,zIndex:1001,background:'#ffcb65',color:'#231900'}}>TEST · Remote</Link>
+      <LiveGameTimer key={active.sgid} players={players} games={games} subGame={active} eventId={id} apiFetch={request} isAdmin onEndGame={()=>setDialog(active.sgid)}/>
+      {dialog===active.sgid&&<ScoreEntryModal test subGame={active} apiFetch={request} onClose={close} onEnded={close}/>}
+    </>:<>
+      <h1 className="page-title">Test games</h1>
+      <div className="card" style={{borderTop:'5px solid #ffcb65'}}>
+        <strong>Practice only · Admin</strong>
+        <p>Try the timer, rotation and scores without affecting real events, BAR, stats, texts or recaps.</p>
+        {!games.length&&<details style={{marginTop:12}}><summary style={{cursor:'pointer'}}>Change sample players</summary>
+          <label>2–12 names, separated by commas
+            <input className="settings-input" value={names} onChange={e=>setNames(e.target.value)}/>
+          </label>
+        </details>}
+        {!valid&&<p role="alert">Use 2–12 different names up to 30 characters each.</p>}
+        {next&&<div style={{marginTop:16,padding:14,background:'var(--green-light)'}}>
+          <strong>Game {games.length+1} · {next.team1.join(' & ')} vs. {next.team2.join(' & ')}</strong>
+          <p>Resting · {next.rest.join(', ')||'Nobody'}</p>
+        </div>}
+        <div className="tools">
+          {next&&<button className="btn btn-primary" disabled={busy} onClick={()=>run('start',{roster,team1:next.team1,team2:next.team2,durationMinutes:15})}>Start test game</button>}
+          <button className="btn btn-secondary" disabled={busy||!valid} onClick={()=>setDialog(rev)}>Pick teams & timer</button>
+        </div>
+        {problem&&<p role="alert">{problem}</p>}
+        {dialog===rev&&<TeamPickerModal players={players} eventId={id} apiFetch={request} onClose={close} onStarted={close}/>}
+      </div>
+      <div className="card">
+        <strong>Net-post phone</strong>
+        <p>Sign in as {username} on both devices. Open the test remote on your phone and start a game on the iPad.</p>
+        <div className="tools"><Link className="btn btn-secondary" to={phone}>Open test remote</Link>
+          <button className="btn btn-secondary" onClick={copy}>{copied?'Link copied':'Copy phone link'}</button></div>
+      </div>
+      {!!games.length&&<div className="card">
+        <strong>Test results</strong>
+        {games.map((g,i)=><p key={g.sgid}>{i+1}. {g.team1.join(' & ')} vs. {g.team2.join(' & ')} · <b>{g.team1score==null?'No score':g.team1score+'–'+g.team2score}</b> · {clock(Date.parse(g.endedat!)-Date.parse(g.startedat!))}</p>)}
+        <div className="tools"><button className="btn btn-danger" disabled={busy} onClick={()=>{if(confirm('Clear all test games and remote taps on your devices? Export any taps you want to keep first.'))void run('reset')}}>Reset test games</button></div>
+      </div>}
+      <Link className="btn btn-secondary" to="/gameday">Back to Gameday</Link>
+    </>}
+    {offline&&<p role="alert" style={{position:'fixed',bottom:0,zIndex:1002,background:'#ffda90'}}>Connection lost. Retrying…</p>}
   </div>
 }
