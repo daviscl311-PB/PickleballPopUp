@@ -56,16 +56,44 @@ router.post("/games/:id/schedule", async (req, res) => {
 });
 
 /* PLAYER MANAGEMENT: add and remove players without the sign-up flow (no group code; the admin is the invitation) */
+const textState = `SmsOptIn AS smsoptin, xmin::text AS version, SmsPausedBy IS NOT NULL AS paused,
+  NOT SmsOptIn AND SmsOptedOutAt IS NOT NULL AND SmsPausedBy IS NULL AS optedout,
+  COALESCE(DailyRecapPhone=PhoneNumber::text,false) AS recaps`;
+
 router.get("/players", async (_req, res) => {
   try {
     const { rows } = await db.query(
-      `SELECT Users.UID AS uid, Users.Username AS username, Users.PhoneNumber AS phone, Users.SmsOptIn AS smsoptin,
+      `SELECT Users.UID AS uid, Users.Username AS username, Users.PhoneNumber AS phone, ${textState},
               Users.IsAdmin AS isadmin, Users.CreatedAt AS createdat,
               (SELECT COUNT(DISTINCT SubGamePlayers.SGID)::int FROM SubGamePlayers JOIN SubGames ON SubGames.SGID = SubGamePlayers.SGID
                WHERE SubGamePlayers.UID = Users.UID AND SubGames.Status = 'completed') AS games
        FROM Users ORDER BY LOWER(Users.Username)`
     );
-    res.json(rows);
+    res.set("Cache-Control", "private, no-store").json(rows);
+  } catch (e) { fail(res, e); }
+});
+
+// A stale roster must never override a newer STOP, phone change or player preference.
+router.put("/players/:uid/texts", async (req, res) => {
+  try {
+    const uid = Number(req.params.uid);
+    const { enabled, confirmed, version } = req.body || {};
+    if (!Number.isInteger(uid) || uid < 1 || uid > 2147483647 || typeof enabled !== "boolean" ||
+        typeof version !== "string" || !/^[0-9]+$/.test(version))
+      return res.status(400).json({ error: "Choose a player and a text setting." });
+    if (enabled && confirmed !== true)
+      return res.status(400).json({ error: "Confirm the player's permission first." });
+    const { rows } = await db.query(
+      `UPDATE Users SET SmsOptIn=$2,
+         SmsPausedBy=CASE WHEN $2 THEN NULL ELSE $3::integer END,
+         SmsOptedInAt=CASE WHEN $2 THEN NOW() ELSE SmsOptedInAt END,
+         SmsOptedOutAt=CASE WHEN $2 THEN SmsOptedOutAt ELSE NOW() END
+       WHERE UID=$1 AND xmin::text=$4 AND SmsOptIn <> $2
+         AND (NOT $2 OR (PhoneNumber ~ '^[0-9]{10,15}$' AND (SmsOptedOutAt IS NULL OR SmsPausedBy IS NOT NULL)))
+       RETURNING ${textState}`, [uid, enabled, req.user.uid, version]
+    );
+    if (!rows.length) return res.status(409).json({ error: "Check the updated player details and text permissions." });
+    res.json(rows[0]);
   } catch (e) { fail(res, e); }
 });
 
