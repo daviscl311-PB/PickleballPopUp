@@ -98,7 +98,13 @@ async function log(user, gid, kind, direction, body, status, error) {
 // Opted-out users are never texted. Stored numbers are digits with country code.
 // Returns 'sent' | 'dry_run' | 'skipped' | 'failed'.
 async function sendSmsToUser(user, body, { kind, gid, mediaUrl } = {}) {
-  if (!user.smsoptin || !user.phonenumber) {
+  // A player can be paused, opt out or change numbers after a group send starts.
+  const eligible = user.smsoptin && user.phonenumber && (await db.query(
+    `SELECT 1 FROM Users WHERE UID=$1 AND PhoneNumber=$2 AND SmsOptIn
+       AND (NOT $3::boolean OR DailyRecapPhone=PhoneNumber::text)`,
+    [user.uid, user.phonenumber, kind === "daily_recap"]
+  )).rows.length;
+  if (!eligible) {
     await log(user, gid, kind, "out", body, "skipped", "no phone or not opted in");
     return "skipped";
   }
