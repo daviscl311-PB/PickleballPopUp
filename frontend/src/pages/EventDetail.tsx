@@ -329,7 +329,7 @@ export default function EventDetail() {
     return (
       <>
         <div style={{position:"fixed",top:12,left:12,zIndex:1001}}>{remoteLink}</div>
-        <LiveGameTimer players={players} games={subGames} subGame={activeSubGame} eventId={id!} apiFetch={apiFetch} onEndGame={isAdmin ? () => setScoringSubGame(activeSubGame) : undefined} isAdmin={isAdmin} />
+        <LiveGameTimer canPosition={canRun} players={players} games={subGames} subGame={activeSubGame} eventId={id!} apiFetch={apiFetch} onEndGame={isAdmin ? () => setScoringSubGame(activeSubGame) : undefined} isAdmin={isAdmin} />
         {scoringSubGame?.sgid === activeSubGame.sgid && (
           <ScoreEntryModal key={activeSubGame.sgid}
             subGame={scoringSubGame}
@@ -515,13 +515,22 @@ export default function EventDetail() {
 
             <div style={{ display: 'flex', flexDirection: 'column', gap: 10 }}>
               {played.map((sg, idx) => {
-                const controls = isCompleted && isAdmin && (
+                const p = sg.opening;
+                const controls = <>
+                  {p && <details style={{marginTop:8,fontSize:14,color:sg.status==='uncounted'?'inherit':'white'}}>
+                    <summary style={{cursor:'pointer'}}>Starting positions · Camera view</summary>
+                    <p>Left to right · {p.nearTeam===1?'Near':'Far'} team served first</p>
+                    <p>Far · {p.far.map(n=>n||'—').join(' / ')}</p>
+                    <p>Near · {p.near.map(n=>n||'—').join(' / ')}</p>
+                  </details>}
+                  {isCompleted && isAdmin && (
                   <GameCount key={sg.status} id={id!} game={sg} number={idx + 1} onSaved={result => {
                     const { sgid, status, team1score, team2score } = result;
                     setSubGames(prev => prev.map(g => g.sgid === sgid ? { ...g, status, team1score, team2score } : g));
                     show('Game ' + (idx + 1) + (status === 'completed' ? ' counted.' : ' no longer counts.'), 'success');
                   }} />
-                );
+                  )}
+                </>;
                 if (sg.status === 'uncounted') return (
                   <div key={sg.sgid} className="card" style={{ padding: 16 }}>
                     <div style={{ display: 'flex', gap: 10, alignItems: 'center', flexWrap: 'wrap' }}>
