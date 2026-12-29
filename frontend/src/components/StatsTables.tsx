@@ -3,6 +3,7 @@ import {useApi} from '../hooks/useApi'
 import {useAuth} from '../context/AuthContext'
 import {type Game} from '../pages/analytics'
 import {barExplanation,overallBar} from '../pages/overallBar'
+import {startLabels,type StartKey} from '../types'
 import type { PlayedGame, ReportGame, PlayerStatRow } from '../types';
 
 // Tables in the layout of the sponsor's monthly report: navy headers, close/blowout/shutout row colours, centred numbers.
@@ -47,7 +48,7 @@ export function GameResultsTable({ games, onEdit, durations }: { games: PlayedGa
                 {onEdit && g.counted && <button className="report-edit no-print" onClick={() => onEdit(g)}
                   aria-label={'Correct score of game ' + g.n}>Edit</button>}
               </td>
-              <td>{team(g.team1)}</td>
+              <td>{team(g.team1)}{g.starts?.map(p=>p.role==='first'&&<small key={p.player}>First server · {displayName(p.player)}</small>)}</td>
               <td><strong>{g.s1 == null || g.s2 == null ? '—' : g.s1 + '–' + g.s2}</strong></td>
               <td>{team(g.team2)}</td>
               <td>{durations[i] || <span title="Untimed" aria-label="Untimed">—</span>}</td>
@@ -67,6 +68,33 @@ export function GameResultsTable({ games, onEdit, durations }: { games: PlayedGa
   );
 }
 
+function StartTable({rows,highlight}:{rows:PlayerStatRow[];highlight?:string|null}){
+  const [key,select]=useState<StartKey>('first')
+  const games=rows.reduce((n,r)=>n+(r.starts?.first?.n||0),0)
+  const list=rows.map(r=>({name:r.player,s:r.starts?.[key]}))
+    .sort((a,b)=>(b.s?.n||0)-(a.s?.n||0)||a.name.localeCompare(b.name))
+  return <section style={{maxWidth:640,margin:'18px auto 10px'}}>
+    <h2 className="report-heading">First server & starting positions</h2>
+    {!games?<p>No confirmed starts. Tap Confirm positions during a game to track them.</p>:<>
+      <p style={{fontSize:13}}>{games} counted {games===1?'game':'games'} with confirmed starting positions. First server means the player who opened the game. Srv% covers their whole team.</p>
+      <label style={{display:'block',fontSize:13,margin:'10px 0'}}>Compare players by
+        <select className="settings-input" value={key} onChange={e=>select(e.target.value as StartKey)}>
+          {Object.entries(startLabels).map(([k,label])=><option key={k} value={k}>{label}</option>)}
+        </select>
+      </label>
+      <table className="report-table" aria-label={startLabels[key]} style={{width:'100%',fontSize:13}}>
+        <thead><tr>{['Player','Games','W–L','Win %','+/−'].map(v=><th scope="col" key={v} style={{padding:'7px 3px'}}>{v}</th>)}</tr></thead>
+        <tbody>{list.map(({name,s})=><tr key={name} className={name===highlight?'row-me':''}>
+          <th scope="row" style={{whiteSpace:'normal',overflowWrap:'anywhere'}}>{displayName(name)}</th>
+          <td>{s?.n??0}</td><td>{s?s.w+'–'+(s.n-s.w):'—'}</td>
+          <td>{s?+(100*s.w/s.n).toFixed(1)+'%':'—'}</td><td>{s?signed(s.diff):'—'}</td>
+        </tr>)}</tbody>
+      </table>
+      <p style={{fontSize:12,marginTop:6}}>Near and far use the camera view. Left and right facing the net use the player’s perspective. +/− is total point differential.</p>
+    </>}
+  </section>
+}
+
 const meanings={
   Player:'The player whose results appear in this row.',
   'W-L':'Games won and lost during the selected period. For example, 6–3 means six wins and three losses.',
@@ -78,7 +106,7 @@ const meanings={
   PA:'Points against. Total points scored by opposing teams.',
   AvgA:'Average points allowed per game. Divide PA by games played.',
   '+/-':'Point differential. Points scored minus points allowed. A positive number means the player’s teams outscored their opponents overall.',
-  'Srv%':'Percentage of games won when the player’s team served first (Team 1). Shows 0% if there were no such games.',
+  'Srv%':'Win rate of the entire serving team (Team 1), including both the first server and partner. Shows 0% if there were no such games.',
   'Rcv%':'Percentage of games won when the player’s team received first (Team 2). Shows 0% if there were no such games.',
   Streak:'Consecutive wins or losses ending with the last game in this period. W3 means three straight wins. L2 means two straight losses.',
   AvgMgn:'Average size of the final score gap, whether the player won or lost. A win by 5 and a loss by 3 give an average margin of 4.',
@@ -153,5 +181,6 @@ export function PlayerStatsTable({ rows, combined = false, highlight, period }: 
         </tbody>
       </table>
     </div>
+    {!recap&&rows.some(r=>r.starts)&&<StartTable rows={rows} highlight={highlight}/>}
   </>
 }
