@@ -332,6 +332,7 @@ async function eventGames(id) {
         SubGames.EndedAt as endedat,
         SubGames.Status as status,
         SubGames.DurationMinutes as durationminutes,
+        SubGames.Opening,
         sgp.Team as team,
         Users.Username as username
       FROM SubGames
@@ -354,6 +355,7 @@ async function eventGames(id) {
           endedat: row.endedat,
           status: row.status,
           durationminutes: row.durationminutes,
+          opening: row.opening,
           team1: [],
           team2: [],
         };
@@ -362,6 +364,9 @@ async function eventGames(id) {
       if (row.team === 2) grouped[key].team2.push(row.username);
     });
 
+    for (const g of Object.values(grouped)) {
+      if (g.opening && !fitsOpening(g.opening,g.team1,g.team2)) g.opening = null;
+    }
     return Object.values(grouped).sort((a, b) => a.createdat - b.createdat || a.sgid - b.sgid);
 }
 router.get("/:id/subgames", async (req, res) => {
@@ -400,6 +405,39 @@ router.get('/:id/projection', async (req, res) => {
   } catch (e) {
     console.error('Schedule preview failed', e.message);
     res.status(500).json({error:'Could not load the lineup. Please try again.'});
+  }
+});
+
+// The opening frame uses camera left/right, independent of the order used for scoring.
+function fitsOpening(p,team1,team2) {
+  const matches = (slots,team) => Array.isArray(slots) && slots.length === 2 &&
+    slots.filter(n=>n!==null).length === team.length && team.every(n=>slots.includes(n));
+  return [1,2].includes(p?.nearTeam) && matches(p.near,p.nearTeam===1?team1:team2) &&
+    matches(p.far,p.nearTeam===1?team2:team1);
+}
+router.nextOpening = (p,g) => {
+  if (!fitsOpening(p,g.team1,g.team2) || p.version !== (g.opening?.version ?? 0)) return null;
+  return {nearTeam:p.nearTeam,near:p.near,far:p.far,version:p.version+1,confirmedAt:new Date().toISOString()};
+};
+
+router.put("/:id/subgame/:sgid/opening", hostOrAdmin, async (req,res) => {
+  try {
+    const {id,sgid} = req.params;
+    const saved = await db.transaction(async tx => {
+      const {rows:[g]} = await tx.query("SELECT opening FROM SubGames WHERE gid=$1 AND sgid=$2 AND status='in_progress' FOR UPDATE",[id,sgid]);
+      if (!g) rejectLineup("This game is no longer active.",409);
+      if ((g.opening?.version ?? 0) !== req.body.version) rejectLineup("Positions changed on another device. Check the court again.",409);
+      const {rows} = await tx.query("SELECT team,username FROM SubGamePlayers JOIN Users USING(uid) WHERE sgid=$1",[sgid]);
+      const team = side => rows.filter(p=>p.team===side).map(p=>p.username);
+      const opening = router.nextOpening(req.body,{...g,team1:team(1),team2:team(2)});
+      if (!opening) rejectLineup("Use the current players on their own ends.");
+      await tx.query("UPDATE SubGames SET opening=$1 WHERE sgid=$2",[JSON.stringify(opening),sgid]);
+      return opening;
+    });
+    res.json(saved);
+  } catch(e) {
+    if(e.lineupStatus) return res.status(e.lineupStatus).json({error:e.message});
+    res.status(500).json({error:"Could not save starting positions. Try again."});
   }
 });
 
@@ -444,6 +482,9 @@ async function saveLineup(req, res, mode) {
             rejectLineup("Another edit was saved. Refresh the scorebook first.",409);
         }
         await client.query("UPDATE SubGames SET Team1Score=$1,Team2Score=$2,EndedAt=CASE WHEN Status='in_progress' THEN NOW() ELSE EndedAt END,Status=$4 WHERE SGID=$3",[team1score,team2score,id,uncounted?'uncounted':'completed']);
+        // A change of players or serving team invalidates an old camera map. Seat reordering does not.
+        if (game.opening && !fitsOpening(game.opening,team1,team2))
+          await client.query("UPDATE SubGames SET opening=NULL WHERE sgid=$1",[id]);
         await client.query("DELETE FROM SubGamePlayers WHERE SGID=$1",[id]);
       } else {
         const {rows}= mode==='start'
