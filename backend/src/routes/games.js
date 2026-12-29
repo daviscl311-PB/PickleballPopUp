@@ -94,11 +94,40 @@ router.get("/leaderboard", async (req, res) => {
   }
 });
 
+// A confirmed opening is a snapshot from the camera. The far team faces the other way.
+function startsFor(p,a,b,s1,s2) {
+  if (!p?.confirmedAt || !Array.isArray(a) || !Array.isArray(b) || ![1,2].includes(a.length) ||
+      a.length!==b.length || new Set([...a,...b]).size!==a.length+b.length ||
+      !fitsOpening(p,a,b) || scoreError(s1,s2)) return;
+  return ['near','far'].flatMap(end=>p[end].flatMap((player,i)=>{
+    if (player===null) return [];
+    const right = end==='near' ? i===1 : i===0;
+    const role = b.includes(player) ? 'receiving' : right || a.length===1 ? 'first' : 'partner';
+    return [{player,role,side:right?'right':'left',box:end+(i?'Right':'Left')}];
+  }));
+}
+
+function officialStats(games) {
+  const rows = playerStats(games).map(r=>({...r,starts:{}}));
+  const byName = new Map(rows.map(r=>[r.player,r]));
+  for (const g of games) for (const {player,role,side,box} of g.starts || []) {
+    const diff = role==='receiving' ? g.s2-g.s1 : g.s1-g.s2;
+    const totals = byName.get(player).starts;
+    for (const key of [role,side,box]) {
+      const record = totals[key] ??= {n:0,w:0,diff:0};
+      record.n++;
+      if (diff>0) record.w++;
+      record.diff+=diff;
+    }
+  }
+  return rows;
+}
+
 // Finished games in play order (event time, then the order games were started), grouped with their teams.
 async function finishedGames(where, params, includeUncounted = false) {
   const { rows } = await db.query(`
     SELECT sg.SGID AS sgid, sg.GID AS gid, sg.Team1Score AS s1, sg.Team2Score AS s2, sgp.Team AS team, u.Username AS username,
-           sg.Status = 'completed' AS counted, sg.StartedAt, sg.EndedAt
+           sg.Status = 'completed' AS counted, sg.StartedAt, sg.EndedAt, sg.Opening
     FROM SubGames sg
     JOIN Games g ON g.GID = sg.GID
     JOIN SubGamePlayers sgp ON sgp.SGID = sg.SGID
@@ -109,17 +138,19 @@ async function finishedGames(where, params, includeUncounted = false) {
   const games = new Map();
   for (const r of rows) {
     if (!games.has(r.sgid)) games.set(r.sgid, { sgid: r.sgid, gid: r.gid, s1: r.s1, s2: r.s2, team1: [], team2: [],
-      counted: r.counted, elapsedMs: r.startedat && r.endedat ? Math.max(0, r.endedat - r.startedat) : 0 });
+      opening:r.opening, counted: r.counted, elapsedMs: r.startedat && r.endedat ? Math.max(0, r.endedat - r.startedat) : 0 });
     games.get(r.sgid)[r.team === 1 ? "team1" : "team2"].push(r.username);
   }
-  return [...games.values()];
+  return [...games.values()].map(({opening,...g})=>({
+    ...g, starts:g.counted ? startsFor(opening,g.team1,g.team2,g.s1,g.s2) : undefined
+  }));
 }
 
 // One chronological feed for all analytics. Keep phone, account and attendance data out.
 async function analyticsGames(){
     const {rows}=await db.query(`
       SELECT g.gid, to_char(g.gametime AT TIME ZONE 'UTC' AT TIME ZONE $1,'YYYY-MM-DD') AS day,
-        sg.n,
+        sg.n, sg.opening,
         sg.team1score AS a, sg.team2score AS b,
         array_agg(u.username ORDER BY u.username) FILTER (WHERE p.team=1) AS leftside,
         array_agg(u.username ORDER BY u.username) FILTER (WHERE p.team=2) AS rightside
@@ -129,9 +160,9 @@ async function analyticsGames(){
       ) sg JOIN games g ON sg.gid=g.gid
       JOIN subgameplayers p ON p.sgid=sg.sgid JOIN users u ON u.uid=p.uid
       WHERE sg.status='completed'
-      GROUP BY g.gid,g.gametime,sg.n,sg.sgid,sg.createdat,sg.team1score,sg.team2score
+      GROUP BY g.gid,g.gametime,sg.n,sg.sgid,sg.createdat,sg.team1score,sg.team2score,sg.opening
       ORDER BY g.gametime,g.gid,sg.createdat,sg.sgid`,[venueTz()]);
-    return rows;
+    return rows.map(({opening,...g})=>({...g,starts:startsFor(opening,g.leftside,g.rightside,g.a,g.b)}));
 }
 router.get('/analytics',requireUser,async(req,res)=>{
   try{
@@ -157,7 +188,7 @@ router.get("/results", async (req, res) => {
       WHERE sg.Status IN ('completed','uncounted') AND ${day} BETWEEN $2 AND $3
       GROUP BY g.GID ORDER BY g.GameTime, g.GID
     `, [venueTz(), from, to]);
-    res.json({ from, to, sessions, stats: playerStats(games) });
+    res.json({ from, to, sessions, stats: officialStats(games) });
   } catch (e) {
     console.error(e);
     res.status(500).json({ error: "Server error" });
@@ -174,7 +205,7 @@ router.get("/:id/report", async (req, res) => {
     const games = played.filter(g => g.counted);
     // Session-only records ignore missing and tied scores. Official stats use counted games only.
     const sessionStats = games.length === played.length ? [] : playerStats(played.filter(g => !scoreError(g.s1, g.s2)));
-    res.json({ ...rows[0], played, games, sessionStats, stats: playerStats(games) });
+    res.json({ ...rows[0], played, games, sessionStats, stats: officialStats(games) });
   } catch (e) {
     console.error(e);
     res.status(500).json({ error: "Server error" });
