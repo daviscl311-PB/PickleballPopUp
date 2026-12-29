@@ -8,14 +8,15 @@ interface ScoreEntryModalProps {
   onClose: () => void;
   onEnded: (uncounted: boolean) => void;
   apiFetch: <T = unknown>(path: string, options?: RequestInit) => Promise<T>;
+  test?: boolean;
   correcting?: boolean; // fix the score of a finished game instead of finishing a live one
 }
 
-export default function ScoreEntryModal({ subGame, onClose, onEnded, apiFetch, correcting = false }: ScoreEntryModalProps) {
+export default function ScoreEntryModal({ subGame, onClose, onEnded, apiFetch, test = false, correcting = false }: ScoreEntryModalProps) {
   useEscape(onClose);
   const [team1score, setTeam1score] = useState(correcting ? String(subGame.team1score) : '');
   const [team2score, setTeam2score] = useState(correcting ? String(subGame.team2score) : '');
-  const [uncounted, setUncounted] = useState(false);
+  const [uncounted, setUncounted] = useState(test);
   const [loading, setLoading] = useState(false);
   const [error, setError] = useState('');
 
@@ -23,8 +24,9 @@ export default function ScoreEntryModal({ subGame, onClose, onEnded, apiFetch, c
   const [seats,setSeats]=useState([subGame.team1,subGame.team2]);
   const [singles,setSingles]=useState(subGame.team1.length===1 && subGame.team2.length===1);
   useEffect(()=>{
+    if (test) return;
     apiFetch<{username:string}[]>('/api/admin/players').then(rows=>setPlayers(rows.map(r=>r.username).sort())).catch(()=>setError('Could not load the player list. Reopen to retry.'));
-  },[apiFetch]);
+  },[apiFetch,test]);
   const size=singles?1:2;
   const valid=seats.every(side=>side.length===size && Array.from(side).every(Boolean)) && new Set(seats.flat()).size===2*size;
   function choose(side:number,slot:number,name:string){
@@ -71,32 +73,32 @@ export default function ScoreEntryModal({ subGame, onClose, onEnded, apiFetch, c
   return (
     <div className="modal-backdrop" onClick={onClose}>
       <div className="modal" role="dialog" aria-modal="true" aria-labelledby="score-title" style={{ maxWidth: 540, maxHeight: '92dvh', overflowY: 'auto' }} onClick={e => e.stopPropagation()}>
-        <div className="modal-title" id="score-title">{correcting ? 'Edit players & score' : 'Enter Final Score'}</div>
+        <div className="modal-title" id="score-title">{test ? 'Enter scores' : correcting ? 'Edit players & score' : 'Enter Final Score'}</div>
         <form onSubmit={handleSubmit}>
-          <div style={{marginBottom:12}}>
+          {test ? <p style={{marginBottom:12}}>Test only. Enter both scores or leave both blank.</p> : <div style={{marginBottom:12}}>
             <button className="btn btn-secondary btn-sm" type="button" onClick={()=>setSingles(!singles)}>{singles?'Switch to doubles':'Switch to singles'}</button>
             <button className="btn btn-secondary btn-sm" type="button" onClick={()=>setSeats([seats[1],seats[0]])}>Swap lineups</button>
             <p style={{fontSize:13,marginTop:8}}>Choose a seated player to swap places. × removes them from this game only. Scores stay with their columns.</p>
             {!valid && <p role="alert">Select {size} distinct player{singles?'':'s'} per side. Remove any extras.</p>}
-          </div>
+          </div>}
           <div style={{ display: 'grid', gridTemplateColumns: '1fr 1fr', gap: 16, marginBottom: 16 }}>
             {/* columns stretch and the team cards grow, so both score boxes line up even when a label wraps */}
             <div style={{ display: 'flex', flexDirection: 'column' }}>
               <div style={{ flex: 1, background: 'var(--green-light)', borderRadius: 'var(--radius-md)', padding: '10px 12px', marginBottom: 8 }}>
                 <div style={{ fontSize: 12, fontWeight: 700, color: 'var(--green-dark)', marginBottom: 4 }}>TEAM 1 · SERVED FIRST</div>
-                <div style={{ fontSize: 13 }}>{picker(0)}</div>
+                <div style={{ fontSize: 13 }}>{test ? seats[0].join(" & ") : picker(0)}</div>
               </div>
               <LabeledInput label="Team 1 score" type="number" min={0} max={99} value={team1score} onChange={v => { setTeam1score(v); setError(''); }} required={!uncounted} />
             </div>
             <div style={{ display: 'flex', flexDirection: 'column' }}>
               <div style={{ flex: 1, background: 'var(--yellow-light)', borderRadius: 'var(--radius-md)', padding: '10px 12px', marginBottom: 8 }}>
                 <div style={{ fontSize: 12, fontWeight: 700, color: 'var(--yellow-dark)', marginBottom: 4 }}>TEAM 2</div>
-                <div style={{ fontSize: 13 }}>{picker(1)}</div>
+                <div style={{ fontSize: 13 }}>{test ? seats[1].join(" & ") : picker(1)}</div>
               </div>
               <LabeledInput label="Team 2 score" type="number" min={0} max={99} value={team2score} onChange={v => { setTeam2score(v); setError(''); }} required={!uncounted} />
             </div>
           </div>
-          {!correcting && (
+          {!test && !correcting && (
             <label style={{ display: 'flex', gap: 12, padding: 12, marginBottom: 14, cursor: 'pointer', background: uncounted ? 'var(--yellow-light)' : 'var(--gray-100)' }}>
               <input type="checkbox" checked={uncounted} disabled={loading}
                 style={{ width: 22, height: 22, flexShrink: 0, accentColor: 'var(--green)' }}
@@ -109,7 +111,7 @@ export default function ScoreEntryModal({ subGame, onClose, onEnded, apiFetch, c
           {error && <div role="alert" style={{ color: 'var(--danger)', fontSize: 13, marginBottom: 10 }}>{error}</div>}
           <div style={{ display: 'flex', gap: 10, flexWrap: 'wrap', justifyContent: 'flex-end' }}>
             <button type="button" className="btn btn-secondary" onClick={onClose}>Cancel</button>
-            <button type="submit" className="btn btn-primary" disabled={loading||!valid}>{loading ? 'Saving...' : uncounted ? 'End without counting' : 'Save Score'}</button>
+            <button type="submit" className="btn btn-primary" disabled={loading||!valid}>{loading ? 'Saving...' : test ? 'Save test game' : uncounted ? 'End without counting' : 'Save Score'}</button>
           </div>
         </form>
       </div>
