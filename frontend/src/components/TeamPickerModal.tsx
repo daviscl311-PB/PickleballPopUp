@@ -57,7 +57,7 @@ export default function TeamPickerModal({ players, onClose, onStarted, apiFetch,
 
   return (
     <div className="modal-backdrop" onClick={onClose}>
-      <div className="modal" role="dialog" aria-modal="true" aria-labelledby="team-title" style={{ maxWidth: 520 }} onClick={e => e.stopPropagation()}>
+      <div className="modal" role="dialog" aria-modal="true" aria-labelledby="team-title" style={{ maxWidth: 520, maxHeight: '92dvh', overflowY: 'auto' }} onClick={e => e.stopPropagation()}>
         <div className="modal-title" id="team-title">Custom game</div>
 
         <div style={{ marginBottom: 16 }}>
@@ -95,7 +95,7 @@ export default function TeamPickerModal({ players, onClose, onStarted, apiFetch,
               return (
                 <div key={name} style={{ display: 'flex', gap: 4 }}>
                   <button
-                    disabled={!inT1 && (team1.length >= 2 || inT2)} onClick={() => togglePlayer(name, 1)}
+                    hidden={inT2} disabled={!inT1 && team1.length >= 2} onClick={() => togglePlayer(name, 1)}
                     style={{
                       padding: '10px 14px', minHeight: 44, borderRadius: 'var(--radius-sm)', fontSize: 14, cursor: 'pointer',
                       background: inT1 ? 'var(--green)' : 'var(--gray-100)',
@@ -104,7 +104,7 @@ export default function TeamPickerModal({ players, onClose, onStarted, apiFetch,
                     }}
                   >1: {name}</button>
                   <button
-                    disabled={!inT2 && (team2.length >= 2 || inT1)} onClick={() => togglePlayer(name, 2)}
+                    hidden={inT1} disabled={!inT2 && team2.length >= 2} onClick={() => togglePlayer(name, 2)}
                     style={{
                       padding: '10px 14px', minHeight: 44, borderRadius: 'var(--radius-sm)', fontSize: 14, cursor: 'pointer',
                       background: inT2 ? 'var(--yellow-dark)' : 'var(--gray-100)',
