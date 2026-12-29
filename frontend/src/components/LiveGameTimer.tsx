@@ -23,9 +23,64 @@ interface LiveGameTimerProps {
   apiFetch: <T = unknown>(path: string, options?: RequestInit) => Promise<T>;
   onEndGame?: () => void; // only site admins record scores; without it players see a waiting note
   isAdmin?: boolean;
+  canPosition?: boolean;
 }
 
-export default function LiveGameTimer({ players, games, subGame, eventId, apiFetch, onEndGame, isAdmin }: LiveGameTimerProps) {
+type MapProps = Pick<LiveGameTimerProps,'subGame'|'eventId'|'apiFetch'|'canPosition'>;
+function OpeningCourt({subGame:g,eventId,apiFetch,canPosition}:MapProps) {
+  type MapData = NonNullable<SubGame['opening']>;
+  const pref = 'camera.end.'+(eventId.startsWith('test-')?'test':'live');
+  const [initial] = useState<MapData>(() => {
+    let nearTeam = 1;
+    try { if(localStorage.getItem(pref)==='2') nearTeam=2; } catch {}
+    const [a,b] = nearTeam===1 ? [g.team1,g.team2] : [g.team2,g.team1];
+    return {nearTeam,near:[a[1]??null,a[0]],far:[b[0],b[1]??null],version:0};
+  });
+  const [local,setLocal] = useState<MapData>();
+  const [draft,edit] = useState<MapData>();
+  const [busy,setBusy] = useState(false);
+  const [error,setError] = useState('');
+  const saved = local && local.version>(g.opening?.version??0) ? local : g.opening;
+  const stale = draft && saved && saved.version>draft.version;
+  const map = !stale && draft || saved || initial;
+  const editing = canPosition && (!saved || (!!draft && !stale));
+  function change(next:MapData) { setError(''); edit(next); }
+  async function confirm() {
+    setBusy(true);setError('');
+    try {
+      const result = await apiFetch<MapData>('/api/games/'+eventId+'/subgame/'+g.sgid+'/opening',{method:'PUT',body:JSON.stringify(map)});
+      setLocal(result);edit(undefined);
+      try { localStorage.setItem(pref,String(result.nearTeam)); } catch {}
+    } catch(e) { setError(e instanceof Error?e.message:'Could not save positions.'); }
+    finally { setBusy(false); }
+  }
+  function end(key:'near'|'far') {
+    const serving = (key==='near')===(map.nearTeam===1);
+    return <div className={serving?'servers':'receivers'}>
+      <b>{key==='near'?'Near':'Far'} · {serving?'Serving first':'Receiving first'}</b>
+      <div className="boxes">{map[key].map((name,i)=>
+        <button key={i} disabled={!editing||busy} aria-label={key+' '+(i?'right':'left')+' · '+(name||'Empty')}
+          onClick={()=>change({...map,[key]:[...map[key]].reverse()})}>{name||'—'}</button>
+      )}</div>
+    </div>;
+  }
+  return <div className="opening">
+    <div className="lines">{end('far')}<div className="net">NET</div>{end('near')}</div>
+    <div className="camera">◀ Left　 ·　 Camera view　 ·　 Right ▶</div>
+    {editing?<div>
+      <p>{saved?'Editing':'Suggested'} starting spots · Tap a box to swap spots.</p>
+      <button disabled={busy} onClick={()=>change({...map,nearTeam:3-map.nearTeam,near:[...map.far].reverse(),far:[...map.near].reverse()})}>Flip camera</button>
+      <button disabled={busy} className="save" onClick={confirm}>{busy?'Saving…':'Confirm positions'}</button>
+      {saved&&<button disabled={busy} onClick={()=>{edit(undefined);setError('')}}>Cancel</button>}
+    </div>:<div>
+      <span role="status">{saved?'✓ Starting positions saved':'Suggested starting spots'}</span>
+      {canPosition&&saved&&<button onClick={()=>change(saved)}>Edit positions</button>}
+    </div>}
+    {(stale||error)&&<p role="alert">{stale?'Updated on another device. Showing saved positions.':error}</p>}
+  </div>;
+}
+
+export default function LiveGameTimer({ players, games, subGame, eventId, apiFetch, onEndGame, isAdmin, canPosition = isAdmin }: LiveGameTimerProps) {
   const [elapsedMs, setElapsedMs] = useState(0);
   const [locked, setLocked] = useState(audioLocked);
   const seen = useRef<number | null>(null); // last remote-scream count this screen has handled
@@ -130,15 +185,24 @@ export default function LiveGameTimer({ players, games, subGame, eventId, apiFet
     <div id="liveCourt">
       <style>{`
         #liveCourt {position:fixed;inset:0;z-index:1000;background:var(--charcoal);color:white;overflow:auto;text-align:center}
-        #liveCourt main {min-height:100%;display:flex;flex-direction:column;justify-content:center;gap:clamp(10px,2vh,24px);padding:64px 3vw 16px;margin:auto;max-width:1180px}
-        #liveCourt .timer {font:800 clamp(64px,min(23vw,20vh),220px)/1 var(--font-display);font-variant-numeric:tabular-nums}
-        #liveCourt .current {background:#153e33;border:2px solid #bef36d;border-radius:17px;padding:clamp(14px,2.5vh,34px) 2vw}
+        #liveCourt main {min-height:100%;display:flex;flex-direction:column;justify-content:center;gap:clamp(7px,1.3vh,18px);padding:64px 3vw 16px;margin:auto;max-width:1180px}
+        #liveCourt .timer {font:800 clamp(56px,min(20vw,14vh),180px)/1 var(--font-display);font-variant-numeric:tabular-nums}
+        #liveCourt .current {background:#153e33;border:2px solid #bef36d;border-radius:17px;padding:clamp(8px,1.4vh,20px) 2vw}
         #liveCourt h1 {display:inline-block;background:#bef36d;color:#102c22;font-size:clamp(16px,2.2vw,28px);padding:5px 16px;border-radius:6px;letter-spacing:.045em;line-height:1.35;text-transform:uppercase}
-        #liveCourt .sides {display:grid;grid-template-columns:1fr 1fr;font-weight:700;font-size:clamp(24px,min(5.4vw,7.4vh),64px);line-height:1.08;margin:clamp(12px,2.3vh,28px) 0;overflow-wrap:anywhere}
-        #liveCourt .sides>div {padding:2px 6px}
-        #liveCourt .sides>div+div {border-left:1px solid #ffffff65}
-        #liveCourt .sides small {display:block;text-transform:uppercase;letter-spacing:.07em;font-size:clamp(12px,1.8vw,21px);color:#bef36d;margin-bottom:9px}
-        #liveCourt .sides>div+div small {color:#93e5ef}
+        #liveCourt .opening {margin:7px auto;max-width:780px;font-size:clamp(14px,1.7vw,19px);line-height:1.25}
+        #liveCourt .lines {border:2px solid white;background:#1d5443;border-radius:4px;overflow:hidden}
+        #liveCourt .opening b,#liveCourt .opening .camera {display:block;letter-spacing:.06em;text-transform:uppercase;font-size:clamp(11px,1.55vw,17px);padding:5px}
+        #liveCourt .servers {color:#d4ff9b}
+        #liveCourt .receivers {color:#a9edff;background:#164957}
+        #liveCourt .boxes {display:grid;grid-template-columns:1fr 1fr}
+        #liveCourt .opening button {background:#ffffff18;color:white;font-weight:700;padding:7px 12px;min-height:44px;border-radius:6px;margin:5px 3px 0;font-size:inherit}
+        #liveCourt .boxes button {background:none;margin:0;font-size:clamp(23px,min(5.6vw,5.4vh),55px);line-height:1.05;padding:2px 5px 8px;overflow-wrap:anywhere;border-radius:0}
+        #liveCourt .boxes button+button {border-left:2px solid white}
+        #liveCourt .boxes button:disabled {cursor:default;opacity:1;color:white;-webkit-text-fill-color:white}
+        #liveCourt .boxes button:enabled:active {background:#ffffff30}
+        #liveCourt .opening .save {background:#bef36d;color:#112d25}
+        #liveCourt .net {background:#11282d;border-block:2px solid white;font:bold 11px/18px system-ui;letter-spacing:.25em;color:#dfebeb}
+        #liveCourt .opening p {color:#ffda90}
         #liveCourt .bench {font-size:clamp(16px,2vw,25px);line-height:1.3;overflow-wrap:anywhere}
         #liveCourt .bench b {color:#c6dad3}
         #liveCourt .upcoming {border-top:1px solid #ffffff38;color:#bbc4ca;font-size:clamp(14px,1.85vw,22px);line-height:1.5;padding-top:clamp(8px,1.6vh,20px);overflow-wrap:anywhere}
@@ -153,12 +217,7 @@ export default function LiveGameTimer({ players, games, subGame, eventId, apiFet
       <div className="timer" role="timer" style={{color:overThreshold ? '#ff8d80' : 'white'}}>{formatElapsed(elapsedMs)}</div>
       <section className="current" aria-label="Current game">
         <h1>Playing now{lineup && ' · Game ' + lineup.number}</h1>
-        <div className="sides">
-          {[subGame.team1, subGame.team2].map((side,i) => <div key={i}>
-            <small>{i ? 'Receiving first' : 'Serving first'}</small>
-            {side.map(name => <div key={name}>{name}</div>)}
-          </div>)}
-        </div>
+        <OpeningCourt key={subGame.sgid} subGame={subGame} eventId={eventId} apiFetch={apiFetch} canPosition={canPosition}/>
         {lineup && <div className="bench"><b>Resting now · </b>{lineup.rest.join(', ') || 'Nobody'}</div>}
       </section>
       <div className="actions">
