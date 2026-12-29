@@ -2,6 +2,7 @@ import { useEffect } from 'react';
 import { useApi } from './hooks/useApi';
 import type { Game } from './types';
 import { BrowserRouter, Routes, Route, Navigate, Link, useLocation } from 'react-router-dom';
+import { TestCourt } from './pages/CourtRemote';
 import Layout from './components/Layout';
 import PublicShell from './components/PublicShell';
 import Login from './pages/Login';
@@ -36,7 +37,7 @@ const venueDay = new Intl.DateTimeFormat('en-CA', {timeZone:'America/Chicago',ye
 const venueTime = new Intl.DateTimeFormat('en-US', {timeZone:'America/Chicago',hour:'numeric',minute:'2-digit'});
 
 function Gameday({home=false}:{home?:boolean}) {
-  const {username} = useAuth();
+  const {username,isAdmin} = useAuth();
   const {data,error,refetch} = useApi<Game[]>('/api/games?username='+encodeURIComponent(username || ''));
   useEffect(() => {
     if (home) return;
@@ -69,6 +70,7 @@ function Gameday({home=false}:{home?:boolean}) {
     <div style={{display:'flex',flexWrap:'wrap',gap:10,marginTop:18}}>
       <Link to="/schedule" className="btn btn-secondary">Schedule</Link>
       <Link to="/events" className="btn btn-secondary">All events</Link>
+      {isAdmin && <Link to="/practice" className="btn btn-secondary" style={{background:'#ffda90'}}>Test games</Link>}
     </div>
   </div>;
 }
@@ -87,6 +89,7 @@ function AppRoutes() {
       </Route>
       <Route path="/" element={<ProtectedRoute><Layout /></ProtectedRoute>}>
         <Route index element={<Gameday home />} />
+        <Route path="practice" element={<TestCourt />} />
         <Route path="gameday" element={<Gameday />} />
         <Route path="player-analytics" element={<PlayerAnalytics />} />
         <Route path="events" element={<Events />} />
