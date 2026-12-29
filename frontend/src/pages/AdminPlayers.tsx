@@ -3,7 +3,8 @@ import { useAuth } from '../context/AuthContext';
 import { useNotification } from '../hooks/useApi';
 import LabeledInput from '../components/LabeledInput';
 
-interface Player { uid: number; username: string; phone: string | null; smsoptin: boolean; isadmin: boolean; createdat: string; games: number }
+interface TextState { smsoptin: boolean; version: string; paused: boolean; optedout: boolean; recaps: boolean }
+interface Player extends TextState { uid: number; username: string; phone: string | null; isadmin: boolean; createdat: string; games: number }
 
 const last4 = (p: string | null) => (p ? `···${p.slice(-4)}` : 'no phone');
 
@@ -24,11 +25,30 @@ export default function AdminPlayers() {
   const [resetPin, setResetPin] = useState('');
   const [adminUid, setAdminUid] = useState<number | null>(null);
 
+  const [editing, setEditing] = useState<Player | null>(null);
+  const [permission, setPermission] = useState(false);
+
   const load = useCallback(async () => {
+    setEditing(null);
     try { setPlayers(await apiFetch<Player[]>('/api/admin/players')); }
     catch (e) { show(e instanceof Error ? e.message : 'Could not load players', 'error'); }
   }, [apiFetch, show]);
   useEffect(() => { load(); }, []); // eslint-disable-line react-hooks/exhaustive-deps
+
+  const updateTexts = async (p: Player) => {
+    setBusy(true);
+    try {
+      const state = await apiFetch<TextState>('/api/admin/players/' + p.uid + '/texts', {
+        method: 'PUT', body: JSON.stringify({ enabled: !p.smsoptin, confirmed: permission, version: p.version }),
+      });
+      setPlayers(list => list?.map(row => row.uid === p.uid ? { ...row, ...state } : row) ?? null);
+      setEditing(null);
+      show('Texts ' + (state.smsoptin ? 'on' : 'off') + ' for ' + p.username, 'success');
+    } catch (err) {
+      show(err instanceof Error ? err.message : 'Could not save text settings', 'error');
+      await load();
+    } finally { setBusy(false); }
+  };
 
   const add = async (e: FormEvent) => {
     e.preventDefault();
@@ -70,6 +90,7 @@ export default function AdminPlayers() {
       await apiFetch(`/api/admin/players/${p.uid}/pin`, { method: 'POST', body: JSON.stringify({ pin: resetPin }) });
       show(`New PIN set for ${p.username}. Tell them.`, 'success');
       setPinUid(null); setResetPin('');
+      await load();
     } catch (err) { show(err instanceof Error ? err.message : 'Could not set the PIN', 'error'); }
     finally { setBusy(false); }
   };
@@ -115,12 +136,43 @@ export default function AdminPlayers() {
         <h2 style={{ fontSize: 17, fontWeight: 700, marginBottom: 4 }}>Players{players ? ` (${players.length})` : ''}</h2>
         {!players && <p style={{ color: 'var(--gray-500)', fontSize: 14 }}>Loading...</p>}
         {players?.length === 0 && <p style={{ color: 'var(--gray-500)', fontSize: 14 }}>No players yet.</p>}
-        {players?.map(p => (
-          <div key={p.uid} style={{ borderTop: '1px solid var(--line)', marginTop: 12, paddingTop: 12 }}>
-            <div style={{ display: 'flex', alignItems: 'center', gap: 8, flexWrap: 'wrap' }}>
-              <strong style={{ flex: '1 1 140px', overflowWrap: 'anywhere' }}>{p.username}</strong>
-              {p.isadmin && <span className="badge badge-green">admin</span>}
-              <span className={`badge ${p.smsoptin ? 'badge-green' : 'badge-gray'}`}>{p.smsoptin ? 'texts on' : 'texts off'}</span>
+        <p style={{fontSize:13,color:'var(--gray-700)'}}>Tap Texts on or Texts off to change a player’s notifications.</p>
+        {players?.map(p => {
+          const open = editing === p;
+          const locked = p.smsoptin ? '' : p.optedout ? 'Player opted out. They can opt back in under Settings. If they sent STOP, they must reply START.'
+            : !/^[0-9]{10,15}$/.test(p.phone || '') ? 'A valid mobile number is needed in Settings.' : '';
+          const status = p.smsoptin ? 'Texts on' : 'Texts off';
+          return <div key={p.uid} style={{borderTop:'1px solid var(--line)',marginTop:14,paddingTop:14}}>
+            <div style={{display:'flex',alignItems:'center',gap:8,flexWrap:'wrap'}}>
+              <div style={{flex:'1 1 124px',overflowWrap:'anywhere'}}>
+                <strong>{p.username}</strong> {p.isadmin && <span className="badge badge-green">admin</span>}
+                <div style={{fontSize:13,color:'var(--gray-500)'}}>{last4(p.phone)} · {p.games} recorded {p.games === 1 ? 'game' : 'games'}</div>
+              </div>
+              <button type="button" className={'btn btn-sm btn-pill '+(p.smsoptin?'btn-primary':'btn-secondary')}
+                style={{minHeight:44,gap:9}} disabled={busy || !!locked} aria-expanded={open} aria-label={status+' for '+p.username}
+                onClick={() => { setEditing(open ? null : p); setPermission(false); }}>
+                {status}
+                <span aria-hidden="true" style={{display:'flex',justifyContent:p.smsoptin?'flex-end':'flex-start',width:34,borderRadius:14,padding:3,background:p.smsoptin?'#bef36d':'var(--gray-300)'}}>
+                  <span style={{width:14,height:14,borderRadius:'50%',background:p.smsoptin?'var(--green)':'var(--gray-700)'}} />
+                </span>
+              </button>
+            </div>
+            {locked && <p style={{fontSize:13,color:'var(--gray-700)',marginTop:6}}>{locked}</p>}
+            {open && <div style={{padding:12,marginTop:10,background:'var(--gray-100)',borderRadius:8,fontSize:14,overflowWrap:'anywhere'}}>
+              <strong>Turn texts {p.smsoptin ? 'off' : 'on'} for {p.username}?</strong>
+              {p.smsoptin ? <p>Pause all texts, including reminders and daily recaps. Their recap preference will be saved.</p> :
+                <label style={{display:'flex',gap:10,marginTop:8,cursor:'pointer'}}>
+                  <input type="checkbox" style={{width:22,height:22,flexShrink:0,accentColor:'var(--green)'}} checked={permission} disabled={busy} onChange={e=>setPermission(e.target.checked)} />
+                  <span>I confirm {p.username} agreed to receive scheduling texts, reminders and weekly results{p.recaps ? ', plus daily recaps' : ''} at {last4(p.phone)}.
+                    {!p.recaps && <strong> Daily recaps will stay off.</strong>}
+                  </span>
+                </label>}
+              <div style={{display:'flex',gap:8,flexWrap:'wrap',marginTop:10}}>
+                <button className="btn btn-primary" style={{minHeight:44}} disabled={busy || (!p.smsoptin && !permission)} onClick={()=>updateTexts(p)}>Turn texts {p.smsoptin ? 'off' : 'on'}</button>
+                <button className="btn btn-secondary" style={{minHeight:44}} disabled={busy} onClick={()=>setEditing(null)}>Cancel</button>
+              </div>
+            </div>}
+            <div style={{display:'flex',alignItems:'center',gap:8,flexWrap:'wrap',marginTop:10}}>
               {pinUid !== p.uid && <button className="btn btn-secondary btn-sm" style={{ minHeight: 44 }} disabled={busy} onClick={() => { setPinUid(p.uid); setResetPin(''); }}>Reset PIN</button>}
               {p.username.toLowerCase() !== me?.toLowerCase() && adminUid !== p.uid && <button className="btn btn-secondary btn-sm" style={{ minHeight: 44 }} disabled={busy} onClick={() => setAdminUid(p.uid)}>{p.isadmin ? 'Remove admin' : 'Make admin'}</button>}
               {renameUid !== p.uid && <button className="btn btn-secondary btn-sm" style={{ minHeight: 44 }} disabled={busy} onClick={() => { setRenameUid(p.uid); setNewName(p.username); }}>Rename</button>}
@@ -128,7 +180,6 @@ export default function AdminPlayers() {
                 <button className="btn btn-danger btn-sm" style={{ minHeight: 44 }} disabled={busy} onClick={() => setConfirmUid(p.uid)}>Remove</button>
               )}
             </div>
-            <div style={{ fontSize: 13, color: 'var(--gray-500)', marginTop: 2 }}>{last4(p.phone)} · {p.games} recorded {p.games === 1 ? 'game' : 'games'}</div>
             {pinUid === p.uid && (
               <div style={{ marginTop: 10 }}>
                 <LabeledInput label={`New 4-digit PIN for ${p.username}`} value={resetPin} onChange={setResetPin} numeric maxLength={4} autoComplete="off" />
@@ -166,8 +217,8 @@ export default function AdminPlayers() {
                 </div>
               </div>
             )}
-          </div>
-        ))}
+          </div>;
+        })}
       </section>
     </div>
   );
