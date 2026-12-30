@@ -87,7 +87,16 @@ export const startLabels = {
 export type StartKey = keyof typeof startLabels;
 export type CourtStart = {player:string;role:StartKey;side:StartKey;box:StartKey};
 
+export type GameProjection = {win:number;limited:boolean;source:'saved'|'estimated'};
+export type ProjectionSummary = {
+  met:number;upset:number;even:number;saved:number;estimated:number;limited:number;unavailable:number;
+  players:{player:string;n:number;w:number;expected:number;above:number;favW:number;favL:number;dogW:number;dogL:number;evenW:number;evenL:number}[];
+  award:{count:number;players:string[]}|null;
+  biggest:{gid:number;n:number|null;sgid:number;players:string[];opponents:string[];odds:number;score:string;source:'saved'|'estimated';limited:boolean}[];
+};
+
 export interface ReportGame {
+  projection?: GameProjection | null;
   starts?: CourtStart[];
   n: number;
   sgid: number;
@@ -123,6 +132,7 @@ export type PlayedGame = { elapsedMs: number } & (
 );
 
 export interface SessionReport {
+  projectionStats?: ProjectionSummary;
   gid: number;
   location: string;
   gametime: string;
@@ -134,6 +144,7 @@ export interface SessionReport {
 }
 
 export interface ResultsSummary {
+  projectionStats?: ProjectionSummary;
   from: string;
   to: string;
   sessions: { gid: number; location: string; gametime: string; played: number; games: number }[];
