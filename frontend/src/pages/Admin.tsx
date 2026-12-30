@@ -221,7 +221,7 @@ export default function Admin() {
   );
 }
 
-type Copy={held?:boolean;artError?:boolean;notes?:string;scene?:string;summary?:string;target?:string;headline:string;sub:string;quip:string;roast:string;which:number;art?:string};
+type Copy={held?:boolean;artError?:boolean;artReady?:boolean;notes?:string;scene?:string;summary?:string;target?:string;headline:string;sub:string;quip:string;roast:string;which:number;art?:string};
 type Edition=Recap & {step?:number;artPending?:boolean;canSchedule?:boolean;choices?:{uid:number;username:string;played:boolean;selected:boolean}[];history?:{username:string;state:string}[];remaining?:{uid:number;username:string}[];listKey?:string;optional?:{uid:number;username:string;selected:boolean}[];building?:boolean;buildStage?:string;buildFailure?:string;reviewCode?:string;writer:boolean;artist:boolean;mediaStatus:string;players:string[];state:string;copy?:Copy;image:string;imageHash:string;version:string;message:string};
 function RecapDesk(){
   const {apiFetch}=useAuth();
@@ -239,7 +239,7 @@ function RecapDesk(){
     if(busy)return;
     setBusy(true);setError('');setConfirm('');
     try{
-      const result=await apiFetch<Edition>('/api/recap/admin',{method:'POST',body:JSON.stringify({date:day||undefined,action,extraIds,listKey:data?.listKey,names:data?.remaining?.filter(p=>extraIds?.includes(p.uid)).map(p=>p.username),confirm:action===confirm,players:data?.players,version:data?.version,imageHash:action==='artwork'&&sample?previewHash:data?.imageHash,copy:['save','summary','artwork'].includes(action)?copy:undefined})});
+      const result=await apiFetch<Edition>('/api/recap/admin',{method:'POST',body:JSON.stringify({date:day||undefined,action,extraIds,listKey:data?.listKey,names:data?.remaining?.filter(p=>extraIds?.includes(p.uid)).map(p=>p.username),confirm:action===confirm,players:data?.players,version:data?.version,imageHash:action==='artwork'&&sample?previewHash:data?.imageHash,copy:['save','summary','artwork'].includes(action)||(action==='back'&&data?.step===2)?copy:undefined})});
       setExtraIds(result.choices?.filter(p=>p.selected).map(p=>p.uid)||[]);setPicking(false);selectPanel('');setData(result);edit(result.copy);setDate(result.date);setSample('');
     }catch(e){setError(e instanceof Error?e.message:'Could not load recap');}
     finally{setBusy(false);}
@@ -353,7 +353,7 @@ function RecapDesk(){
     const roast=lines[(lines.indexOf(copy.roast)+1)%lines.length];
     const top=data.stats[0];
     const summary=[copy.notes?.trim(),top.player+' led on win percentage at '+top.w+'–'+top.l+'.',...data.awards].filter(Boolean).join(' ').slice(0,850);
-    selectPanel('');change(all?{roast,summary,headline:who+' in the spotlight',sub:who+' finished '+record+' with '+p.pf+' points.',quip:roast.length<=110?roast:'The press conference will be held in the parking lot.',which:sceneIndex(copy.scene||copy.notes||''),art:undefined}:{roast});
+    selectPanel('');change(all?{roast,summary,headline:who+' in the spotlight',sub:who+' finished '+record+' with '+p.pf+' points.',quip:roast.length<=110?roast:'The press conference will be held in the parking lot.',which:copy.art||copy.artReady?copy.which:sceneIndex(copy.scene||copy.notes||'')}:{roast});
   }
   async function copyPrompt(){
     if(!copy||!data)return;
@@ -442,7 +442,7 @@ function RecapDesk(){
             <label>Artwork direction (optional)<textarea className="settings-input" maxLength={350} placeholder="Describe the scene or let the recap guide it" value={copy.scene||''} onChange={e=>change({scene:e.target.value})}/></label>
             <div style={{...row,...line,justifyContent:'space-between'}}>
               <button className="btn btn-secondary btn-sm" disabled={busy} onClick={()=>run('skip')}>Skip day</button>
-              <button className="btn btn-primary" disabled={busy||!copy.headline.trim()} onClick={()=>run('summary')}>Approve summary &amp; generate artwork →</button>
+              <button className="btn btn-primary" disabled={busy||!copy.headline.trim()} onClick={()=>run('summary')}>{copy.art||copy.artReady?'Approve summary & review saved artwork →':'Approve summary & generate artwork →'}</button>
             </div>
           </>}
           {step===2&&<>
