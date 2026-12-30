@@ -165,7 +165,7 @@ function MissedGame({id,players,games,onSaved}:{id:string;players:Player[];games
   </form>
 }
 
-type VisionStatus={paired:boolean,online:boolean,state:string,label:string,detail:string,sgid:number|null,videoStart:number|null,clips:{clip:string,sgid:number,status:string}[]};
+type VisionStatus={cameras?:{device:string,name:string,state:string,online:boolean,primary:boolean,label:string}[],paired:boolean,online:boolean,state:string,label:string,detail:string,sgid:number|null,videoStart:number|null,clips:{clip:string,sgid:number,status:string}[]};
 const cameraSite='https://barn-court-cam.feynylon16.chatgpt.site';
 function VisionPanel({id,compact=false,apiFetch}:{id:string;compact?:boolean;apiFetch:<T=unknown>(path:string,options?:RequestInit)=>Promise<T>}){
   const [status,setStatus]=useState<VisionStatus|null>(null),[link,setLink]=useState(''),[error,setError]=useState(''),[busy,setBusy]=useState(false),[copied,setCopied]=useState(false);
@@ -174,26 +174,31 @@ function VisionPanel({id,compact=false,apiFetch}:{id:string;compact?:boolean;api
     async function refresh(){if(working)return;working=true;try{const r=await apiFetch<VisionStatus>('/api/games/'+id+'/vision/status');if(live)setStatus(r)}catch{if(live)setStatus(null)}finally{working=false}}
     void refresh();const t=setInterval(refresh,2500);return()=>{live=false;clearInterval(t)};
   },[id,apiFetch]);
+  useEffect(()=>{try{setLink(sessionStorage.getItem("barn-vision-pair:"+id)||"")}catch{setLink("")}setCopied(false)},[id]);
   async function pair(){
     if(busy)return;
-    if(status?.paired&&!window.confirm('Replace the current camera pairing? The old link will no longer work.'))return;
+    if(status?.paired&&!window.confirm('Reset camera pairing for this event? All existing cameras must open the new link. To add another camera, use the same link instead.'))return;
     setBusy(true);setError('');setCopied(false);
     try{
       const r=await apiFetch<{token:string}>('/api/games/'+id+'/vision/pair',{method:'POST'});
-      setLink(cameraSite+'/?role=live&event='+encodeURIComponent(id)+'#pair='+encodeURIComponent(r.token));
+      const next=cameraSite+'/?role=live&event='+encodeURIComponent(id)+'#pair='+encodeURIComponent(r.token);setLink(next);try{sessionStorage.setItem('barn-vision-pair:'+id,next)}catch{}
     }catch(e){setError(e instanceof Error?e.message:'Could not pair camera.')}finally{setBusy(false)}
   }
   const label=!status?'Camera status unavailable':!status.paired?'Camera not paired':!status.online?'Camera disconnected':
     status.state==='recording'?'● Recording':status.state==='saving'?'Saving recording':status.state==='ready'?'Camera ready':
     status.state==='error'?'Camera needs attention':'Camera waiting';
   const verified=status?.clips.filter(c=>c.status==='verified').length??0;
-  if(compact)return <div role="status" style={{fontSize:15,color:status?.online&&['ready','recording'].includes(status.state)?'#bef36d':'#ffda90'}}><b>BARn Vision · {label}</b>{status?.detail?' · '+status.detail:''}</div>;
+  const cameras=status?.cameras??[], connected=cameras.filter(c=>c.online).length;
+  const liveView=cameraSite+'/?role=monitor';
+  if(compact)return <div role="status" style={{fontSize:15,color:status?.online&&['ready','recording'].includes(status.state)?'#bef36d':'#ffda90'}}><b>BARn Vision · {label}</b>{cameras.length?' · '+connected+'/'+cameras.length+' cameras online':''} <a href={liveView} target="_blank" rel="noopener noreferrer" style={{color:'inherit',textDecoration:'underline'}}>Live view</a></div>;
   return <section className="card" style={{padding:14,margin:'12px 0',display:'grid',gap:9}}>
-    <div style={{display:'flex',gap:8,flexWrap:'wrap',alignItems:'center',justifyContent:'space-between'}}><strong>BARn Vision · {label}</strong><small>{verified} uploaded</small></div>
-    <small>{status?.detail||'Pair the recording iPhone once for this event. Confirm starting positions to start recording; saving the final score stops it. Scores work even if the camera is offline.'}</small>
-    <div style={{display:'flex',gap:8,flexWrap:'wrap'}}><button className="btn btn-secondary" disabled={busy} onClick={()=>void pair()}>{busy?'Preparing…':status?.paired?'Re-pair camera':'Pair camera'}</button>
-      <a className="btn btn-secondary" href={cameraSite+'/?role=clips'} target="_blank" rel="noopener noreferrer">Saved videos</a></div>
-    {link&&<div style={{display:'grid',gap:8}}><small>Open this private link on the recording iPhone, sign in if required, and enable the camera. Link expires in 24 hours.</small><a className="btn btn-primary" href={link} target="_blank" rel="noopener noreferrer">Open recording camera</a><button className="btn btn-secondary" onClick={()=>void navigator.clipboard.writeText(link).then(()=>setCopied(true)).catch(()=>setError('Copy the camera link manually.'))}>{copied?'Copied':'Copy camera link'}</button></div>}
+    <div style={{display:'flex',gap:8,flexWrap:'wrap',alignItems:'center',justifyContent:'space-between'}}><strong>BARn Vision · {label}</strong><small>{cameras.length?connected+'/'+cameras.length+' cameras online · ':''}{verified} uploaded</small></div>
+    <small>{status?.detail||'Pair the recording phones once for this event. Confirm starting positions to start recording; saving the final score stops all cameras. Scores work even if cameras are offline.'}</small>
+    {cameras.length>0&&<div style={{display:'grid',gap:6}}>{cameras.map(c=><div key={c.device} style={{display:'flex',alignItems:'center',justifyContent:'space-between',gap:8,borderTop:'1px solid var(--border)',paddingTop:6}}><b>{c.name}{c.primary?' (main clock)':''}</b><small>{c.online?c.state==='recording'?'● Recording':c.state==='saving'?'Saving':c.state==='ready'?'Ready':c.state:'Offline'}</small></div>)}</div>}
+    <div style={{display:'flex',gap:8,flexWrap:'wrap'}}><a className="btn btn-primary" href={liveView} target="_blank" rel="noopener noreferrer">Watch live</a>
+      <a className="btn btn-secondary" href={cameraSite+'/?role=clips'} target="_blank" rel="noopener noreferrer">Saved videos</a>
+      <button className="btn btn-secondary" disabled={busy||cameras.some(c=>c.state==='recording'||c.state==='saving')} onClick={()=>void pair()}>{busy?'Preparing…':status?.paired?'Reset pairing':'Pair cameras'}</button></div>
+    {link?<div style={{display:'grid',gap:8}}><small>Use this same private link on each recording phone (up to six). Give each camera a distinct name, sign in if required, and enable it. Link expires in 24 hours.</small><a className="btn btn-secondary" href={link} target="_blank" rel="noopener noreferrer">Open recording camera</a><button className="btn btn-secondary" onClick={()=>void navigator.clipboard.writeText(link).then(()=>setCopied(true)).catch(()=>setError('Copy the camera link manually.'))}>{copied?'Copied':'Copy link for another camera'}</button></div>:status?.paired?<small>To add another phone, use the pairing link from an already connected camera. Reset pairing only when no camera is recording or saving.</small>:null}
     {error&&<p role="alert" style={{color:'var(--danger)'}}>{error}</p>}
   </section>;
 }
