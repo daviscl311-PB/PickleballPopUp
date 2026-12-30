@@ -1,10 +1,11 @@
 import { useState } from 'react';
 import { Outlet, NavLink, useNavigate } from 'react-router-dom';
 import { useAuth } from '../context/AuthContext';
-import { Radio, Calendar, CalendarCheck, CalendarDays, Trophy, ChartNoAxesCombined, ClipboardList, Settings as SettingsIcon, MessageSquare, Menu, X, LogOut } from 'lucide-react';
+import { Video, Radio, Calendar, CalendarCheck, CalendarDays, Trophy, ChartNoAxesCombined, ClipboardList, Settings as SettingsIcon, MessageSquare, Menu, X, LogOut } from 'lucide-react';
 
 const baseNavItems = [
   { to: '/gameday', label: 'Gameday', icon: Radio },
+  { to: '/barn-vision', label: 'BARn Vision', icon: Video },
   { to: '/events', label: 'Events', icon: Calendar },
   { to: '/schedule', label: 'Schedule', icon: CalendarCheck },
   { to: '/calendar', label: 'Calendar', icon: CalendarDays },
