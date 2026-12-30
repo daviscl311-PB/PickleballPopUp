@@ -424,7 +424,17 @@ async function desk(req,res,date,action){
   if(action==='back'){
     if(step<2||r.state!=='draft')return stale();
     r.copy.step=step-1;
-    if(step===2)delete r.copy.art;
+    // Keep generated or selected artwork when returning to summary, including an unapproved preview.
+    if(step===2){
+      const c=req.body.copy;
+      if(c && Number.isInteger(c.which) && c.which>=0 && c.which<=7){
+        if(c.art && (typeof c.art!=='string' || c.art.length>=90000 || !/^data:image\/jpeg;base64,/.test(c.art)))return stale();
+        r.copy.which=c.which;
+        if(c.art){r.copy.art=c.art;delete r.copy.artError;}else delete r.copy.art;
+        if(typeof c.scene==='string')r.copy.scene=c.scene.slice(0,350);
+      }
+      r.copy.artReady=true;
+    }
   }
   if(action==='cancel'){r.copy.step=3;delete r.copy.held;}
   const chosen=eligible.filter(p=>r.copy.selected?r.copy.selected.includes(p.uid):played.has(p.uid));
@@ -464,12 +474,15 @@ async function desk(req,res,date,action){
       if(typeof c[key]==='string')r.copy[key]=c[key].slice(0,n);
     }
     if(c.art && typeof c.art==='string' && c.art.length<90000 && /^data:image\/jpeg;base64,/.test(c.art))r.copy.art=c.art;
+    if(action==='summary'||action==='save'){
+      if(!r.copy.art && previous.art)r.copy.art=previous.art;
+      if(previous.artReady||r.copy.art)r.copy.artReady=true;
+    }else if(action==='artwork')r.copy.artReady=true;
   }
   if(action==='summary'){
     r.copy.step=2;
-    delete r.copy.art;
     r.copy.scene=r.copy.scene?.trim()||[r.copy.headline,r.copy.sub,r.copy.quip,r.copy.roast].join(' ').slice(0,350);
-    building=!!process.env.OPENAI_API_KEY&&process.env.RECAP_AI_ART==='1';
+    building=!r.copy.artReady&&!r.copy.art&&!!process.env.OPENAI_API_KEY&&process.env.RECAP_AI_ART==='1';
   }
   if(action==='artwork'){
     for(const key of ['headline','sub','quip','summary','roast'])if((previous[key]||'')!==(r.copy[key]||''))return stale();
@@ -650,6 +663,7 @@ function centralThree(day){
 async function makeArtwork(date,version,view,copy){
   try{
     copy.art=await compactArt(copy.scene,view);
+    copy.artReady=true;
     delete copy.artError;
   }catch{copy.artError=true;}
   await db.query(`UPDATE RecapReview SET copy=$3,artStarted=NULL,version=version+1
@@ -728,8 +742,8 @@ async function deliver(date,base,{ids,view},allowed,extras=[],reviewed=null){
       SELECT uid,username,phonenumber,smsoptin FROM Users JOIN claimed ON uid::text=PlayerId`,[date,id,reviewed?.find(u=>u.uid===id)?.version??null]);
     if(!user)continue;
     const link=new URL('/history?recap='+date,base);
-    const body=p?`BARn Boys: ${p.w}-${p.l} (${p.diff>0?'+':''}${p.diff}). ${p.barRank?`BAR ${p.bar.toFixed(1)} #${p.barRank}`:"BAR unranked (3 games min)"}. Recap: ${link} Reply STOP to opt out.`:
-      `BARn Boys: ${date} recap, cover & stats: ${link} Reply STOP to opt out.`;
+    const body=p?`BARn Boys: ${p.w}-${p.l} (${p.diff>0?'+':''}${p.diff}). ${p.barRank?`BAR ${p.bar.toFixed(1)} #${p.barRank}`:"BAR unranked (3 games min)"}. Full daily summary: ${link} Reply STOP to opt out.`:
+      `BARn Boys: ${date} cover and full daily summary: ${link} Reply STOP to opt out.`;
     const status=await sendSmsToUser(user,body,{kind:'daily_recap',mediaUrl});
     if(status==='sent')sent++;
     await db.query('UPDATE DailyRecapDelivery SET State=$3 WHERE PlayDate=$1 AND PlayerId=$2',[date,String(id),status]);
