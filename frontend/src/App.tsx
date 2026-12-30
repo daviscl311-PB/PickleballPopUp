@@ -5,6 +5,7 @@ import { BrowserRouter, Routes, Route, Navigate, Link, useLocation } from 'react
 import { TestCourt } from './pages/CourtRemote';
 import Layout from './components/Layout';
 import BarnVision from './BarnVision';
+import {DjiControllerHost} from './DjiController';
 import PublicShell from './components/PublicShell';
 import Login from './pages/Login';
 import Events from './pages/Events';
@@ -109,6 +110,7 @@ function App() {
     <AuthProvider>
       <BrowserRouter>
         <AppRoutes />
+        <DjiControllerHost />
       </BrowserRouter>
     </AuthProvider>
   );
