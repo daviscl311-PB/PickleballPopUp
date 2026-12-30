@@ -4,6 +4,7 @@ import type { Game } from './types';
 import { BrowserRouter, Routes, Route, Navigate, Link, useLocation } from 'react-router-dom';
 import { TestCourt } from './pages/CourtRemote';
 import Layout from './components/Layout';
+import BarnVision from './BarnVision';
 import PublicShell from './components/PublicShell';
 import Login from './pages/Login';
 import Events from './pages/Events';
@@ -91,6 +92,7 @@ function AppRoutes() {
         <Route index element={<Gameday home />} />
         <Route path="practice" element={<TestCourt />} />
         <Route path="gameday" element={<Gameday />} />
+          <Route path="barn-vision" element={<BarnVision />} />
         <Route path="player-analytics" element={<PlayerAnalytics />} />
         <Route path="events" element={<Events />} />
         <Route path="events/:id" element={<EventDetail />} />
