@@ -6,7 +6,7 @@ import { ArrowLeft, Printer } from 'lucide-react';
 import { useApi, useNotification } from '../hooks/useApi';
 import { useAuth } from '../context/AuthContext';
 import type { SessionReport as Report, SubGame } from '../types';
-import { GameResultsTable, PlayerStatsTable, shortDate } from '../components/StatsTables';
+import { GameResultsTable, PlayerStatsTable, ProjectionStats, shortDate } from '../components/StatsTables';
 import ScoreEntryModal from '../components/ScoreEntryModal';
 
 // One session as a page of the sponsor's report: numbered results, then Player Stats.
@@ -49,6 +49,7 @@ export default function SessionReport() {
               <GameResultsTable games={data.played} durations={data.played.map(g => g.elapsedMs ? clock(g.elapsedMs) : '')}
                 onEdit={isAdmin ? g => setFixing({ sgid: g.sgid, team1: g.team1, team2: g.team2, team1score: g.s1, team2score: g.s2, createdat: '' }) : undefined}
               />
+              <ProjectionStats summary={data.projectionStats}/>
               {data.sessionStats.length > 0 && <section>
                 <h2 className="report-heading">Session only · Unofficial player stats</h2>
                 <p style={{fontSize:13}}>All games with a winner, including uncounted games. Ties and missing scores are left out.</p>

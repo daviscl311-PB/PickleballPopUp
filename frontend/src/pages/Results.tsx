@@ -5,7 +5,7 @@ import { ChevronLeft, ChevronRight, Printer, ClipboardList } from 'lucide-react'
 import { useApi } from '../hooks/useApi';
 import { useAuth } from '../context/AuthContext';
 import type { ResultsSummary } from '../types';
-import { PlayerStatsTable, shortDate } from '../components/StatsTables';
+import { PlayerStatsTable, ProjectionStats, shortDate } from '../components/StatsTables';
 
 // Dates are 'YYYY-MM-DD' strings, so month arithmetic never shifts with the browser's timezone.
 const pad = (n: number) => String(n).padStart(2, '0');
@@ -72,6 +72,7 @@ export default function Results() {
             {!username&&<Link className="no-print" to="/login?next=%2Fhistory">Sign in to see BAR ratings</Link>}
             {data.stats.length ? <PlayerStatsTable rows={data.stats} combined highlight={username} period={{from:data.from,to:data.to}} />
               : <p style={{textAlign:'center'}}>No counted games. Open a session below to see all scores.</p>}
+            <ProjectionStats summary={data.projectionStats}/>
           </div>
 
           <h2 className="report-heading no-print" style={{ marginTop: 32 }}>Sessions</h2>

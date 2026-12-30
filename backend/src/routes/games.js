@@ -4,6 +4,7 @@ const db = require("../db");
 
 const { requireUser, requireAdmin } = require("../auth");
 const { playerStats, classify } = require("../stats");
+const projections = require("../projections");
 const { parts, venueTz } = require("../tz");
 
 const router = express.Router();
@@ -247,7 +248,7 @@ function officialStats(games) {
 async function finishedGames(where, params, includeUncounted = false) {
   const { rows } = await db.query(`
     SELECT sg.SGID AS sgid, sg.GID AS gid, sg.Team1Score AS s1, sg.Team2Score AS s2, sgp.Team AS team, u.Username AS username,
-           sg.Status = 'completed' AS counted, sg.StartedAt, sg.EndedAt, sg.Opening
+           sg.Status = 'completed' AS counted, sg.StartedAt, sg.EndedAt, sg.Opening, sg.Projection
     FROM SubGames sg
     JOIN Games g ON g.GID = sg.GID
     JOIN SubGamePlayers sgp ON sgp.SGID = sg.SGID
@@ -258,7 +259,7 @@ async function finishedGames(where, params, includeUncounted = false) {
   const games = new Map();
   for (const r of rows) {
     if (!games.has(r.sgid)) games.set(r.sgid, { sgid: r.sgid, gid: r.gid, s1: r.s1, s2: r.s2, team1: [], team2: [],
-      opening:r.opening, counted: r.counted, elapsedMs: r.startedat && r.endedat ? Math.max(0, r.endedat - r.startedat) : 0 });
+      opening:r.opening, projection:r.projection, counted: r.counted, elapsedMs: r.startedat && r.endedat ? Math.max(0, r.endedat - r.startedat) : 0 });
     games.get(r.sgid)[r.team === 1 ? "team1" : "team2"].push(r.username);
   }
   return [...games.values()].map(({opening,...g})=>({
@@ -267,8 +268,8 @@ async function finishedGames(where, params, includeUncounted = false) {
 }
 
 // One chronological feed for all analytics. Keep phone, account and attendance data out.
-async function analyticsGames(){
-    const {rows}=await db.query(`
+async function analyticsGames(client=db,before=null){
+    const {rows}=await client.query(`
       SELECT g.gid, to_char(g.gametime AT TIME ZONE 'UTC' AT TIME ZONE $1,'YYYY-MM-DD') AS day,
         sg.n, sg.opening,
         sg.team1score AS a, sg.team2score AS b,
@@ -279,9 +280,9 @@ async function analyticsGames(){
         FROM subgames WHERE status IN ('completed','uncounted')
       ) sg JOIN games g ON sg.gid=g.gid
       JOIN subgameplayers p ON p.sgid=sg.sgid JOIN users u ON u.uid=p.uid
-      WHERE sg.status='completed'
+      WHERE sg.status='completed' ${before ? 'AND (g.gametime,g.gid) < ($2::timestamp,$3::integer)' : ''}
       GROUP BY g.gid,g.gametime,sg.n,sg.sgid,sg.createdat,sg.team1score,sg.team2score,sg.opening
-      ORDER BY g.gametime,g.gid,sg.createdat,sg.sgid`,[venueTz()]);
+      ORDER BY g.gametime,g.gid,sg.createdat,sg.sgid`,before?[venueTz(),before.gametime,before.gid]:[venueTz()]);
     return rows.map(({opening,...g})=>({...g,starts:startsFor(opening,g.leftside,g.rightside,g.a,g.b)}));
 }
 router.get('/analytics',requireUser,async(req,res)=>{
@@ -308,7 +309,8 @@ router.get("/results", async (req, res) => {
       WHERE sg.Status IN ('completed','uncounted') AND ${day} BETWEEN $2 AND $3
       GROUP BY g.GID ORDER BY g.GameTime, g.GID
     `, [venueTz(), from, to]);
-    res.json({ from, to, sessions, stats: officialStats(games) });
+    const evaluated=projections.attach(games,await analyticsGames());
+    res.json({ from, to, sessions, stats: officialStats(games), projectionStats:projections.summarize(evaluated) });
   } catch (e) {
     console.error(e);
     res.status(500).json({ error: "Server error" });
@@ -321,11 +323,11 @@ router.get("/:id/report", async (req, res) => {
     const { rows } = await db.query("SELECT GID AS gid, Location AS location, GameTime AS gametime, Status AS status FROM Games WHERE GID = $1", [req.params.id]);
     if (!rows[0]) return res.status(404).json({ error: "Event not found" });
     const all = await finishedGames("g.GID = $1", [req.params.id], true);
-    const played = all.map((g, i) => ({ ...g, n: i + 1, kind: g.counted ? classify(g.s1, g.s2) : null }));
+    const played = projections.attach(all,await analyticsGames()).map((g, i) => ({ ...g, n: i + 1, kind: g.counted ? classify(g.s1, g.s2) : null }));
     const games = played.filter(g => g.counted);
     // Session-only records ignore missing and tied scores. Official stats use counted games only.
     const sessionStats = games.length === played.length ? [] : playerStats(played.filter(g => !scoreError(g.s1, g.s2)));
-    res.json({ ...rows[0], played, games, sessionStats, stats: officialStats(games) });
+    res.json({ ...rows[0], played, games, sessionStats, stats: officialStats(games), projectionStats:projections.summarize(games) });
   } catch (e) {
     console.error(e);
     res.status(500).json({ error: "Server error" });
@@ -614,11 +616,11 @@ async function saveLineup(req, res, mode) {
         rejectLineup("Enter both scores from 0 to 99 or leave both blank.");
     } else if (mode !== 'start' && scoreError(team1score,team2score)) rejectLineup(scoreError(team1score,team2score));
     const sgid = await db.transaction(async client => {
-      const ids = [];
+      const ids = [], canonical=[];
       for (const name of names) {
-        const {rows} = await client.query("SELECT UID FROM Users WHERE lower(Username)=lower($1)",[name.trim()]);
+        const {rows} = await client.query("SELECT UID,Username FROM Users WHERE lower(Username)=lower($1)",[name.trim()]);
         if (rows.length !== 1 || ids.includes(rows[0].uid)) rejectLineup("Unknown or duplicate player: "+name);
-        ids.push(rows[0].uid);
+        ids.push(rows[0].uid);canonical.push(rows[0].username);
       }
       let id;
       if (mode === 'edit' || mode === 'end' || uncounted) {
@@ -638,8 +640,14 @@ async function saveLineup(req, res, mode) {
           await client.query("UPDATE SubGames SET opening=NULL WHERE sgid=$1",[id]);
         await client.query("DELETE FROM SubGamePlayers WHERE SGID=$1",[id]);
       } else {
+        // Freeze odds before a game can have a score. Do not fabricate a saved prediction for a game entered later.
+        let projection=null;
+        if(mode==='start'&&team1.length===2){
+          const {rows:[event]}=await client.query('SELECT gid,gametime FROM Games WHERE gid=$1',[req.params.id]);
+          if(event)projection=projections.pregame(await analyticsGames(client,event),canonical.slice(0,2),canonical.slice(2));
+        }
         const {rows}= mode==='start'
-          ? await client.query("INSERT INTO SubGames (GID,Status,DurationMinutes) VALUES ($1,'in_progress',$2) RETURNING SGID",[req.params.id,duration])
+          ? await client.query("INSERT INTO SubGames (GID,Status,DurationMinutes,Projection) VALUES ($1,'in_progress',$2,$3) RETURNING SGID",[req.params.id,duration,projection])
           : await client.query("INSERT INTO SubGames (GID,Status,Team1Score,Team2Score,EndedAt) VALUES ($1,'completed',$2,$3,NOW()) RETURNING SGID",[req.params.id,team1score,team2score]);
         id=rows[0].sgid;
       }

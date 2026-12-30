@@ -4,7 +4,7 @@ import {useAuth} from '../context/AuthContext'
 import {type Game} from '../pages/analytics'
 import {barExplanation,overallBar} from '../pages/overallBar'
 import {startLabels,type StartKey} from '../types'
-import type { PlayedGame, ReportGame, PlayerStatRow } from '../types';
+import type { PlayedGame, ReportGame, PlayerStatRow, ProjectionSummary } from '../types';
 
 // Tables in the layout of the sponsor's monthly report: navy headers, close/blowout/shutout row colours, centred numbers.
 
@@ -48,14 +48,15 @@ export function GameResultsTable({ games, onEdit, durations }: { games: PlayedGa
                 {onEdit && g.counted && <button className="report-edit no-print" onClick={() => onEdit(g)}
                   aria-label={'Correct score of game ' + g.n}>Edit</button>}
               </td>
-              <td>{team(g.team1)}{g.starts?.map(p=>p.role==='first'&&<small key={p.player}>First server · {displayName(p.player)}</small>)}</td>
-              <td><strong>{g.s1 == null || g.s2 == null ? '—' : g.s1 + '–' + g.s2}</strong></td>
-              <td>{team(g.team2)}</td>
+              <td>{team(g.team1)}{g.projection&&<small>{g.projection.win}% projected{g.projection.win>50?' · Fav':''}</small>}{g.starts?.map(p=>p.role==='first'&&<small key={p.player}>First server · {displayName(p.player)}</small>)}</td>
+              <td><strong>{g.s1 == null || g.s2 == null ? '—' : g.s1 + '–' + g.s2}</strong><ProjectionResult game={g}/></td>
+              <td>{team(g.team2)}{g.projection&&<small>{100-g.projection.win}% projected{g.projection.win<50?' · Fav':''}</small>}</td>
               <td>{durations[i] || <span title="Untimed" aria-label="Untimed">—</span>}</td>
             </tr>
           ))}
         </tbody>
       </table>
+      <p style={{fontSize:12,maxWidth:740,margin:'8px auto'}}>Met = favorite won. Upset = underdog won. Even = 50/50. Saved = odds frozen at game start; Est. = reconstructed from prior sessions. Limited = at least one player had fewer than 3 prior doubles games. Uncounted games are never included in the projection awards.</p>
       {games.some(g => g.kind) &&
       <table className="report-legend" aria-label="Row colours">
         <tbody>
@@ -66,6 +67,52 @@ export function GameResultsTable({ games, onEdit, durations }: { games: PlayedGa
       </table>}
     </div>
   );
+}
+
+function ProjectionResult({game:g}:{game:PlayedGame}){
+  const p=g.projection;
+  if(!p)return <small>—</small>;
+  if(g.s1==null||g.s2==null||g.s1===g.s2)return <small>No result</small>;
+  const result=p.win===50?'Even':(g.s1>g.s2)===(p.win>50)?'Met':'Upset';
+  return <><small style={{marginTop:4,borderRadius:5,padding:'3px 2px',fontWeight:800,
+    color:result==='Upset'?'#792d0d':result==='Met'?'#14583c':'#475569',
+    background:result==='Upset'?'#ffdeb7':result==='Met'?'#dcefe0':'#e9edf2'}}>{result}</small>
+    <small>{p.source==='saved'?'Saved':'Est.'}{p.limited?' · Limited':''}</small></>;
+}
+
+export function ProjectionStats({summary:s}:{summary?:ProjectionSummary}){
+  const [sort,setSort]=useState<'upsets'|'above'|'favorite'|'name'>('upsets');
+  if(!s)return null;
+  const directional=s.met+s.upset, total=s.saved+s.estimated;
+  const rows=[...s.players].sort((a,b)=>sort==='name'?a.player.localeCompare(b.player):sort==='above'?b.above-a.above:sort==='favorite'?b.favW-a.favW:b.dogW-a.dogW||b.above-a.above);
+  return <section style={{maxWidth:740,margin:'24px auto',minWidth:0}} aria-label="Projection performance">
+    <h2 className="report-heading">Projection performance</h2>
+    <p style={{fontSize:13,marginBottom:10}}>Counted doubles games only. Pregame win odds use the same historical Elo model as the lineup, not daily BAR. No games from the same session enter its estimate.</p>
+    <div style={{display:'grid',gridTemplateColumns:'repeat(auto-fit,minmax(min(100%,125px),1fr))',gap:8}}>
+      {[
+        ['Met projection',s.met],['Upsets',s.upset],['Even odds',s.even],
+        ['Favorite accuracy',directional?Math.round(100*s.met/directional)+'%':'—']
+      ].map(([label,v])=><div key={label} style={{border:'1px solid var(--line)',borderRadius:10,padding:10,background:'var(--white)'}}>
+        <div style={{fontSize:13}}>{label}</div><strong style={{fontSize:22}}>{v}</strong></div>)}
+    </div>
+    <p style={{fontSize:12,margin:'10px 0'}}>{s.saved} saved · {s.estimated} historical estimates · {s.limited} limited-history · {s.unavailable} without usable projection. No favorite is assigned at 50/50; those games are excluded from favorite accuracy.</p>
+    {!total?<p>No counted doubles games with usable odds yet.</p>:<>
+      <div style={{background:'var(--green-light)',color:'var(--green-dark)',borderRadius:12,padding:14,marginBottom:12,overflowWrap:'anywhere'}}>
+        <strong>Upset King — most underdog wins</strong><p style={{margin:'6px 0 0'}}>{s.award?s.award.players.map(displayName).join(' & ')+' · '+s.award.count+' upset '+(s.award.count===1?'win':'wins'):'No upset wins in this period.'}</p>
+        {s.award&&<small>Both winning players earn credit when their projected chance is below 50%. All ties share the award.</small>}
+      </div>
+      {!!s.biggest.length&&<details style={{marginBottom:14}}><summary style={{cursor:'pointer',fontWeight:700}}>Biggest upset{s.biggest.length>1?'s':''} · {s.biggest[0].odds}% win chance</summary>
+        {s.biggest.map(g=><div key={g.sgid} style={{padding:'8px 0',fontSize:13,borderBottom:'1px solid var(--line)'}}>{g.n!=null?'Game '+g.n+' · ':''}{team(g.players)} def. {team(g.opponents)} {g.score} · {g.source==='saved'?'Saved':'Historical estimate'}{g.limited?' · Limited history':''} · <a href={'/history/'+g.gid}>Session</a></div>)}</details>}
+      <label className="no-print" style={{display:'block',fontSize:13,marginBottom:8}}>Sort players <select className="settings-input" value={sort} onChange={e=>setSort(e.target.value as typeof sort)} style={{width:'auto',maxWidth:'100%',minHeight:42}}>
+        <option value="upsets">Most upset wins</option><option value="above">Wins above expectation</option><option value="favorite">Most favorite wins</option><option value="name">Player name</option>
+      </select></label>
+      <div className="report-scroll"><table className="report-table" style={{fontSize:13,width:'100%',minWidth:490}} aria-label="Player projection statistics">
+        <thead><tr>{['Player','Favorite W–L','Underdog W–L','Even W–L','Actual / Expected W','Wins +/−'].map(t=><th key={t} scope="col" style={{whiteSpace:'normal',padding:'8px 4px'}}>{t}</th>)}</tr></thead>
+        <tbody>{rows.map(r=><tr key={r.player}><th scope="row" style={{fontWeight:650,textAlign:'left'}}>{displayName(r.player)}</th><td>{r.favW}–{r.favL}</td><td>{r.dogW}–{r.dogL}</td><td>{r.evenW}–{r.evenL}</td><td>{r.w} / {r.expected.toFixed(2)}</td><td>{r.above>0?'+':''}{r.above.toFixed(2)}</td></tr>)}</tbody>
+      </table></div>
+      <p style={{fontSize:12,marginTop:8}}>Expected wins = sum of each player's pregame win probabilities. Wins +/− = actual wins minus expected wins. Historical estimates can change if earlier scores are corrected; saved projections do not. These stats do not affect BAR.</p>
+    </>}
+  </section>;
 }
 
 function StartTable({rows,highlight}:{rows:PlayerStatRow[];highlight?:string|null}){
