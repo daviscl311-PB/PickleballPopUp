@@ -1,4 +1,5 @@
 import { useMemo, useState, useEffect, useRef, type ReactNode } from 'react';
+import { Link } from 'react-router-dom';
 import { project } from '../pages/rotation';
 import type { Game } from '../pages/analytics';
 import { useApi } from '../hooks/useApi';
@@ -81,6 +82,8 @@ function OpeningCourt({subGame:g,eventId,apiFetch,canPosition,onConfirmed}:MapPr
 
 export default function LiveGameTimer({ players, games, subGame, eventId, apiFetch, onEndGame, isAdmin, canPosition = isAdmin, vision }: LiveGameTimerProps) {
   const [elapsedMs, setElapsedMs] = useState(0);
+  const [courtDisplay,setCourtDisplay]=useState(true);
+  const fullScreen=canPosition && courtDisplay;
   const [confirmed,setConfirmed]=useState<{sgid:number|string,time:string}|null>(null);
   const localStart=confirmed?.sgid===subGame.sgid?confirmed.time:null;
   const gameStart=subGame.opening?.confirmedAt?(subGame.startedat||subGame.opening.confirmedAt):localStart;
@@ -184,9 +187,12 @@ export default function LiveGameTimer({ players, games, subGame, eventId, apiFet
   }, [players, games, subGame, data, eventId]);
 
   return (
-    <div id="liveCourt">
+    <div id="liveCourt" className={fullScreen?"court-fullscreen":"court-inline"}>
       <style>{`
-        #liveCourt {position:fixed;inset:0;z-index:1000;background:var(--charcoal);color:white;overflow:auto;text-align:center}
+        #liveCourt {background:var(--charcoal);color:white;overflow:auto;text-align:center}
+        #liveCourt.court-fullscreen {position:fixed;inset:0;z-index:1000}
+        #liveCourt.court-inline {position:relative;border-radius:12px}
+        #liveCourt.court-inline main {min-height:auto;padding:16px 12px}
         #liveCourt main {min-height:100%;display:flex;flex-direction:column;justify-content:center;gap:clamp(6px,1vh,18px);padding:64px 3vw 8px;margin:auto;max-width:1180px}
         #liveCourt .timer {font:800 clamp(56px,min(20vw,13vh),180px)/1 var(--font-display);font-variant-numeric:tabular-nums}
         #liveCourt .current {background:#153e33;border:2px solid #bef36d;border-radius:17px;padding:clamp(8px,1.4vh,20px) 2vw}
@@ -218,6 +224,14 @@ export default function LiveGameTimer({ players, games, subGame, eventId, apiFet
         @media(max-height:560px){#liveCourt main{gap:6px}#liveCourt .current{padding:6px}#liveCourt .sides{margin:6px 0}#liveCourt .actions{position:sticky;bottom:0;background:var(--charcoal);padding:5px}}
       `}</style>
       <main>
+      <nav aria-label="Live game navigation" style={{display:'flex',flexWrap:'wrap',gap:8,justifyContent:'center',alignItems:'center'}}>
+        <Link className="btn btn-secondary" to="/events">Events</Link>
+        <Link className="btn btn-secondary" to="/history">Results</Link>
+        <Link className="btn btn-secondary" to="/leaderboard">Leaderboard</Link>
+        <Link className="btn btn-secondary" to="/player-analytics">BARnalytics</Link>
+        <Link className="btn btn-secondary" to={'/barn-vision?event='+eventId}>BARn Vision</Link>
+        {canPosition&&<button className="btn btn-secondary" onClick={()=>setCourtDisplay(v=>!v)}>{fullScreen?'Exit full screen':'Full court display'}</button>}
+      </nav>
       <div className="timer" role="timer" style={{color:overThreshold ? '#ff8d80' : 'white'}}>{formatElapsed(elapsedMs)}</div>
       {!gameStart&&<b style={{color:"#ffda90"}}>Confirm starting positions to start the game clock</b>}
       {vision}
@@ -234,7 +248,7 @@ export default function LiveGameTimer({ players, games, subGame, eventId, apiFet
       )}
 
       {locked && (
-        <button onClick={enableSound} className="btn btn-secondary" style={{ position: 'fixed', top: 12, right: 10, fontSize: 14, padding: 10 }}>
+        <button onClick={enableSound} className="btn btn-secondary" style={{ position: fullScreen?'fixed':'static', top: 12, right: 10, fontSize: 14, padding: 10 }}>
           Enable sound
         </button>
       )}
