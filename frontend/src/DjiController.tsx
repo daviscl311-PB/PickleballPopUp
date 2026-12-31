@@ -50,8 +50,8 @@ export function pairingRequest(remoteId:number,code:number,verify=true){
  // remoteId remains stable for this controller, and user approves pairing on camera.
  p[26]=verify?1:0;dv(p).setUint16(27,code,true);return p;
 }
-export function pairingResult(p:Uint8Array){if(p.length<33||p[26]!==2)return null;return {device:dv(p).getUint32(0,true),allowed:dv(p).getUint16(27,true)===0}}
-export function pairingResponse(remoteId:number){const p=new Uint8Array(9);dv(p).setUint32(0,remoteId,true);return p}
+export function pairingResult(p:Uint8Array){if(p.length<29||p[26]!==2)return null;return {device:dv(p).getUint32(0,true),allowed:dv(p).getUint16(27,true)===0}}
+export function pairingResponse(cameraId:number){const p=new Uint8Array(9);dv(p).setUint32(0,cameraId,true);return p}
 export const subscribe=()=>new Uint8Array([3,20,0,0,0,0]);
 export function recordPayload(cameraId:number,on:boolean){const p=new Uint8Array(9);dv(p).setUint32(0,cameraId,true);p[4]=on?0:1;return p}
 export const highlightPayload=()=>new Uint8Array([2,1,0,0]);
@@ -63,14 +63,27 @@ export function decodeStatus(p:Uint8Array,at=Date.now()):DjiStatus|null{
  return {mode:p[0],state:p[1],recording:p[0]===1&&p[1]===3,seconds:v.getUint16(5,true),battery:p.length>37&&p[37]<=100?p[37]:null,capacity:p.length>=19?v.getUint32(15,true):null,resolution:res[p[2]]||'Resolution unknown',fps:fps[p[3]]??null,at,heat:p.length>30?p[30]:null,power:p.length>28?p[28]:null,loop:p.length>=37&&v.getUint16(35,true)!==0};
 }
 export const freshDji=(s:DjiStatus|null,now=Date.now())=>!!s&&now-s.at<3500;
-export const canStart=(s:DjiStatus|null,now=Date.now())=>freshDji(s,now)&&s!.mode===1&&[0,1].includes(s!.state)&&!s!.recording&&!s!.loop&&(s!.power===null||s!.power===0)&&(s!.heat===null||s!.heat<2)&&(s!.capacity===null||s!.capacity>0);
+// R SDK reports free space on the SD card only. A zero value cannot rule
+// out internal storage. The camera must still confirm every recording.
+export function startBlocker(s:DjiStatus|null,now=Date.now()){
+ if(!s||!freshDji(s,now))return 'Waiting for fresh camera status. Wake the DJI and reconnect if necessary.';
+ if(s.power!==null&&s.power!==0)return 'Wake the DJI before recording.';
+ if(s.heat!==null&&s.heat>=2)return 'DJI temperature limit reached. Let the camera cool down.';
+ if(s.mode!==1)return 'Choose regular Video mode on the DJI.';
+ if(s.recording)return 'DJI is already recording.';
+ if(s.state===2)return 'Exit playback on the DJI.';
+ if(s.state===5||s.loop)return 'Turn off pre-record and loop recording on the DJI.';
+ if(![0,1].includes(s.state))return 'Wait for idle Video mode on the DJI.';
+ return '';
+}
+export const canStart=(s:DjiStatus|null,now=Date.now())=>!startBlocker(s,now);
 export const canTag=(s:DjiStatus|null,now=Date.now())=>freshDji(s,now)&&!!s?.recording;
 export type DjiMarker={marker:string,sgid:number,kind:string,player:string|null,tapped:number};
 export type HighlightResult='sent'|'missed'|'uncertain';
 export const highlightEligible=(m:DjiMarker,game:number,start:number,now:number)=>m.sgid===game&&m.tapped>=start&&m.tapped<=now+1000&&now-m.tapped<=8000;
 
 // Minimal typed Web Bluetooth surface (the browser's standard API is not in lib.dom yet).
-type Characteristic=EventTarget&{value?:DataView;properties?:{writeWithoutResponse?:boolean};startNotifications:()=>Promise<unknown>;writeValueWithoutResponse?:(v:BufferSource)=>Promise<void>;writeValue?:(v:BufferSource)=>Promise<void>};
+type Characteristic=EventTarget&{value?:DataView;properties?:{writeWithoutResponse?:boolean};startNotifications:()=>Promise<unknown>;writeValueWithoutResponse?:(v:BufferSource)=>Promise<void>;writeValueWithResponse?:(v:BufferSource)=>Promise<void>;writeValue?:(v:BufferSource)=>Promise<void>};
 type Service={getCharacteristic:(id:string)=>Promise<Characteristic>};
 type Server={connected:boolean;connect:()=>Promise<Server>;disconnect:()=>void;getPrimaryService:(id:string)=>Promise<Service>};
 type Device=EventTarget&{name?:string;id:string;gatt?:Server};
@@ -101,18 +114,23 @@ export class DjiConnection{
     if(gen!==this.generation)throw Error('DJI disconnected.');
     const part=new Uint8Array(bytes.slice(off,off+20));
     if(tx.writeValueWithoutResponse&&tx.properties?.writeWithoutResponse!==false)await tx.writeValueWithoutResponse(part);
+    else if(tx.writeValueWithResponse)await tx.writeValueWithResponse(part);
     else if(tx.writeValue)await tx.writeValue(part);else throw Error('Bluetooth write unavailable.');
    }
   });this.serial=job;return job;
  }
  private async handle(f:Frame){
-  if(f.response){const p=this.pending.get(f.seq);if(p&&p.set===f.set&&p.cmd===f.cmd){this.pending.delete(f.seq);p.resolve(f.payload)}return}
+  if(f.response){
+   if(f.set===0&&f.cmd===0x19&&this.pairReject&&f.payload.length>=5&&f.payload[4]!==0){
+    this.pairReject(Error('DJI declined pairing. Close other camera connections and confirm the code on the camera.'));return;
+   }
+   const p=this.pending.get(f.seq);if(p&&p.set===f.set&&p.cmd===f.cmd){this.pending.delete(f.seq);p.resolve(f.payload)}return}
   if(f.set===0&&f.cmd===0x19){
    const result=pairingResult(f.payload);if(!result)return;
    if(!result.allowed){this.pairReject?.(Error('Pairing was declined on the camera.'));this.disconnect();return}
-   if(result.device!==DJI_ACTION5){this.pairReject?.(Error('Select the Osmo Action 5 Pro.'));this.disconnect();return}
+   if(result.device!==DJI_ACTION5&&result.device!==0xff440000){this.pairReject?.(Error('Select the Osmo Action 5 Pro.'));this.disconnect();return}
    this.cameraId=result.device;
-   await this.send(frame(0,0x19,pairingResponse(this.remoteId),f.seq,0x20));
+   await this.send(frame(0,0x19,pairingResponse(this.cameraId),f.seq,0x20));
    this.paired=true;await this.send(frame(0x1d,5,subscribe(),this.next(),0));
    this.onInfo('Pairing accepted. Waiting for camera status…');return;
   }
@@ -135,7 +153,7 @@ export class DjiConnection{
    const ready=new Promise<void>((resolve,reject)=>{this.pairReject=reject;const until=Date.now()+35000;const poll=()=>{if(this.connected&&freshDji(this.status)){resolve();return}if(Date.now()>until){reject(Error('No camera status after pairing. Check camera power and wireless connection.'));return}if(this.device!==device){reject(Error('Pairing cancelled.'));return}setTimeout(poll,200)};poll()});
    // Attach rejection handler before sending in case camera rejects immediately.
    void ready.catch(()=>{});
-   await this.send(frame(0,0x19,pairingRequest(this.remoteId,code,verify),this.next(),1));
+   await this.send(frame(0,0x19,pairingRequest(this.remoteId,code,verify),this.next(),2));
    await ready;this.pairReject=null;
   }catch(e){this.disconnect();throw e}
  }
@@ -143,9 +161,9 @@ export class DjiConnection{
   const s=this.status;if(!this.connected||!freshDji(s))throw Error('Camera status stale; check the DJI Bluetooth link.');
   if(on&&s!.recording)return;
   if(!on&&!s!.recording){if(s!.mode===1&&[0,1].includes(s!.state)&&(s!.power===null||s!.power===0))return;throw Error('Cannot confirm the camera is stopped.')}
-  if(on&&!canStart(s))throw Error('Set the DJI to normal Video mode, disable pre/loop recording, and check storage.');
+  if(on&&!canStart(s))throw Error(startBlocker(s));
   if(!on&&!canTag(s))throw Error('Recording status unavailable.');
-  const seq=this.next(),sentAt=Date.now();
+  const seq=this.next(),sentAt=Date.now(),gen=this.generation;
   let response:Uint8Array|undefined;
   this.pending.set(seq,{set:0x1d,cmd:3,resolve:p=>{response=p}});
   try{
@@ -153,9 +171,9 @@ export class DjiConnection{
    const deadline=Date.now()+6500;
    while(Date.now()<deadline){
     const status=this.status;
-    if(!this.connected)throw Error('Bluetooth disconnected before camera confirmed the command.');
-    if(status&&status.at>=sentAt&&status.recording===on&&(on||(status.mode===1&&[0,1].includes(status.state)&&(status.power===null||status.power===0))))return;
-    if(response&&response.length&&response[0]!==0)throw Error('DJI rejected recording command ('+response[0]+').');
+    if(gen!==this.generation||!this.connected)throw Error('Bluetooth disconnected before camera confirmed the command.');
+    if(status&&status!==s&&freshDji(status)&&status.at>=sentAt&&status.recording===on&&(on||(status.mode===1&&[0,1].includes(status.state)&&(status.power===null||status.power===0))))return;
+    if(response&&response.length&&response[0]!==0)throw Error('DJI rejected the '+(on?'start':'stop')+' command ('+response[0]+'). Check the camera screen and available storage.');
     await delay(150);
    }
    throw Error('No recording confirmation from DJI. Check its screen before retrying.');
@@ -195,6 +213,9 @@ const message=(e:unknown)=>e instanceof Error?e.message:'Camera connection inter
 function DjiCamera({visible,close}:{visible:boolean,close:()=>void}){
  const {apiFetch}=useAuth();
  const autoIntent=useRef(false);
+ // Keep the original attempt in seen. Retry requires a deliberate tap, a
+ // fresh idle status and another server response for this same active game.
+ const failedGame=useRef<number|null>(null),retry=useRef<number|null>(null);
  const [pair,setPair]=useState<Pair|null>(null),[link,setLink]=useState(''),[supported,setSupported]=useState(false),
  [status,setStatus]=useState<DjiStatus|null>(null),[connected,setConnected]=useState(false),[working,setWorking]=useState(false),
  [enabled,setEnabled]=useState(false),[scorebook,setScorebook]=useState(false),[game,setGame]=useState<LiveGame|null>(null),
@@ -210,7 +231,7 @@ function DjiCamera({visible,close}:{visible:boolean,close:()=>void}){
  function syncCounts(){const rows=Object.values(handled.current);setMarkCounts({sent:rows.filter(s=>s==='sent').length,missed:rows.filter(s=>s==='missed').length,uncertain:rows.filter(s=>s==='uncertain').length})}
  function saveLocal(){
   const p=pairRef.current;if(!p)return;
-  try{sessionStorage.setItem('barn-dji-session:'+p.event+':'+p.device,JSON.stringify({active:active.current,seen:[...seen.current],acks:acks.current,receipts:receipts.current,handled:handled.current}))}catch{}
+  try{sessionStorage.setItem('barn-dji-session:'+p.event+':'+p.device,JSON.stringify({active:active.current,seen:[...seen.current],failedGame:failedGame.current,acks:acks.current,receipts:receipts.current,handled:handled.current}))}catch{}
  }
  function setArmed(on:boolean){armed.current=on;setEnabled(on)}
  function setBusy(on:boolean){busy.current=on;setWorking(on)}
@@ -219,14 +240,14 @@ function DjiCamera({visible,close}:{visible:boolean,close:()=>void}){
   if(active.current||testOwn.current||state.current?.recording){setProblem('Stop the current recording before changing the event.');return}
   pairRef.current=p;autoIntent.current=true;sessionStorage.setItem('barn-dji-event',String(p.event));sessionStorage.setItem('barn-dji-pair:'+p.event,JSON.stringify(p));
   
-  try{const old=JSON.parse(sessionStorage.getItem('barn-dji-session:'+p.event+':'+p.device)||'{}');active.current=old.active||null;seen.current=new Set(old.seen||[]);acks.current=old.acks||[];receipts.current=old.receipts||[];handled.current=old.handled||{}}catch{active.current=null;seen.current=new Set();acks.current=[];receipts.current=[];handled.current={}}
-  pairEnded.current=false;setArmed(false);setScorebook(false);setArchived(false);setPair(p);setProblem('');syncCounts();setInfo(active.current?'Previous recording was interrupted. Reconnect and verify the DJI before resuming.':'Session linked. Connect the DJI; automatic recording arms when ready.');
+  try{const old=JSON.parse(sessionStorage.getItem('barn-dji-session:'+p.event+':'+p.device)||'{}');active.current=old.active||null;failedGame.current=old.failedGame??null;retry.current=null;seen.current=new Set(old.seen||[]);acks.current=old.acks||[];receipts.current=old.receipts||[];handled.current=old.handled||{}}catch{active.current=null;failedGame.current=null;retry.current=null;seen.current=new Set();acks.current=[];receipts.current=[];handled.current={}}
+  latest.current=null;setGame(null);pairEnded.current=false;setArmed(false);setScorebook(false);setArchived(false);setPair(p);setProblem('');syncCounts();setInfo(active.current?'Previous recording was interrupted. Reconnect and verify the DJI before resuming.':'Session linked. Connect the DJI; automatic recording arms when ready.');
  }
  function report(t:Take,status:Ack['status']){acks.current=acks.current.filter(a=>a.id!==t.id);acks.current.push({id:t.id,sgid:t.game.sgid,startedAt:t.startedAt,status});saveLocal()}
  function finishLocally(t:Take){active.current=null;report(t,t.confirmed?'local':'error');setInfo(t.confirmed?'DJI stopped. Footage remains on the camera; transfer it later.':'Recording was not confirmed. Check the DJI.');}
  function confirmStart(t:Take){
   if(t.confirmed)return;
-  t.confirmed=true;
+  failedGame.current=null;retry.current=null;t.confirmed=true;
   // Match the first observed recording status to the server clock. The camera
   // reports seconds, so this is an approximate recording offset, not frame sync.
   const s=state.current;
@@ -264,7 +285,9 @@ function DjiCamera({visible,close}:{visible:boolean,close:()=>void}){
   finally{setBusy(false)}
  }
  async function startTake(g:LiveGame){
-  if(!isConfirmed(g)||active.current||busy.current||seen.current.has(g.sgid)||!engine.current?.connected||!canStart(state.current))return;
+  const requestedRetry=retry.current===g.sgid&&failedGame.current===g.sgid;
+  if(!isConfirmed(g)||active.current||busy.current||(seen.current.has(g.sgid)&&!requestedRetry)||!engine.current?.connected||!canStart(state.current))return;
+  failedGame.current=null;retry.current=null;
   setBusy(true);const requested=Math.round(now()),t:Take={id:uid(),game:g,requested,startedAt:requested,confirmed:false};
   active.current=t;seen.current.add(g.sgid);saveLocal();setInfo('Starting DJI recording…');setProblem('');
   try{await engine.current.setRecording(true);confirmStart(t)}
@@ -277,7 +300,7 @@ function DjiCamera({visible,close}:{visible:boolean,close:()=>void}){
   
   try{nameRef.current=localStorage.getItem('barn-dji-name')||'DJI Action 5 Pro';setName(nameRef.current)}catch{}
   const tick=setInterval(()=>{setClock(Date.now());setConnected(!!engine.current?.connected&&freshDji(state.current));if(Date.now()-contact.current>12000)setScorebook(false);
-   if(active.current&&now()-active.current.requested>45*60000&&!busy.current)void stopTake('45-minute safety limit; stopping.');
+
   },400);
   function visible(){if(document.visibilityState==='visible'&&engine.current?.connected&&(!wake.current||wake.current.released)&&navigator.wakeLock)void navigator.wakeLock.request('screen').then(v=>wake.current=v).catch(()=>{})}
   document.addEventListener('visibilitychange',visible);
@@ -302,13 +325,16 @@ function DjiCamera({visible,close}:{visible:boolean,close:()=>void}){
   async function poll(){
    if(stopped)return;
    const before=Date.now(),s=state.current,t=active.current,ack=acks.current[0],batch=receipts.current.slice(0,20),online=!!engine.current?.connected&&freshDji(s);
-   const phase=online?(s!.recording&&t?.confirmed?'recording':s!.recording?'error':armed.current&&canStart(s)?'ready':'waiting'):engine.current?'offline':'waiting';
+   const phase=online?(s!.recording&&t?.confirmed?'recording':s!.recording||failedGame.current!==null?'error':!t&&!testOwn.current&&armed.current&&canStart(s)?'ready':'waiting'):engine.current?'offline':'waiting';
    try{
-    const data=await apiFetch<DjiReply>('/api/games/'+pair!.event+'/vision/dji-device',{method:'POST',cache:'no-store',body:JSON.stringify({device:pair!.device,dji:true,name:nameRef.current,state:phase,label:quality(),detail:phase==='recording'?'DJI recording · '+Object.values(handled.current).filter(v=>v==='sent').length+' highlight commands sent':phase==='ready'?'DJI ready · recording to camera storage':phase==='error'?'Camera recording outside confirmed game':phase==='offline'?'DJI Bluetooth disconnected':'Connect and enable automatic recording',sgid:t?.game.sgid??null,startedAt:t?.startedAt??null,...(ack?{clip:ack}:{}),highlights:batch}),signal:AbortSignal.timeout(6500)});
-    if(stopped||!mounted.current)return;
+    const data=await apiFetch<DjiReply>('/api/games/'+pair!.event+'/vision/dji-device',{method:'POST',cache:'no-store',body:JSON.stringify({device:pair!.device,dji:true,name:nameRef.current,state:phase,label:quality(),detail:phase==='recording'?'DJI recording · '+Object.values(handled.current).filter(v=>v==='sent').length+' highlight commands sent':phase==='ready'?'DJI ready · recording to camera storage':phase==='error'?(s?.recording?'Camera recording outside confirmed game':'Open DJI controls to retry this game.'):phase==='offline'?'DJI Bluetooth disconnected':'Connect and enable automatic recording',sgid:t?.game.sgid??null,startedAt:t?.startedAt??null,...(ack?{clip:ack}:{}),highlights:batch}),signal:AbortSignal.timeout(6500)});
+    if(stopped||!mounted.current||pairRef.current!==pair)return;
     const received=Date.now();if(received-before<2000)offset.current=data.now-(before+received)/2;contact.current=received;setScorebook(true);setPrimary(data.primary===true);
     if(ack&&data.ack===ack.id+':'+ack.status)acks.current=acks.current.filter(a=>a!==ack);
     if(data.dji?.accepted?.length){const done=new Set(data.dji.accepted);receipts.current=receipts.current.filter(h=>!done.has(h.marker))}
+    if(!isConfirmed(data.game)||data.eventStatus==='completed'||data.game?.sgid!==failedGame.current){
+     failedGame.current=null;retry.current=null;
+    }
     saveLocal();latest.current=data.game;setGame(data.game);setArchived(data.eventStatus==='completed');
     if(data.eventStatus==='completed'){autoIntent.current=false;setArmed(false)}
     else if(autoIntent.current&&!testOwn.current&&!busy.current&&online&&canStart(state.current)&&!armed.current)setArmed(true);
@@ -320,16 +346,20 @@ function DjiCamera({visible,close}:{visible:boolean,close:()=>void}){
      if(live&&canTag(state.current)&&take.confirmed&&data.dji?.markers?.length)await deliverHighlights(data.dji.markers,take);
      if(!data.game||data.game.sgid!==take.game.sgid||data.eventStatus==='completed')await stopTake('Game ended. Stopping DJI.');
      else if(live&&!state.current?.recording&&state.current?.mode===1&&[0,1].includes(state.current.state)&&(state.current.power===null||state.current.power===0)&&(take.confirmed||now()-take.requested>10000)){
-      finishLocally(take);autoIntent.current=false;setArmed(false);setProblem('DJI stopped during the game. Check the camera before the next game.');
+      failedGame.current=take.confirmed?null:take.game.sgid;
+      finishLocally(take);
+      setProblem(take.confirmed?'DJI stopped during this game. Verify the recorded clip.':'DJI reports idle after the start attempt. Check its screen and storage, then retry this game.');
      }
-    }else if(!take&&armed.current&&!busy.current&&!testOwn.current&&data.game&&isConfirmed(data.game)&&!seen.current.has(data.game.sgid)&&online&&canStart(state.current))await startTake(data.game);
-   }catch(e){if(!stopped){setScorebook(false);if(!active.current)setInfo(message(e))}}
+    }else if(!take&&armed.current&&!busy.current&&!testOwn.current&&data.eventStatus!=='completed'&&isConfirmed(data.game)&&online&&canStart(state.current))await startTake(data.game);
+    retry.current=null;
+   }catch(e){if(!stopped){retry.current=null;setScorebook(false);setInfo(active.current?'Scorebook offline. Check recording and use Stop on this tablet if needed.':message(e))}}
    finally{if(!stopped)job=setTimeout(poll,750);}
   }
   void poll();return()=>{stopped=true;clearTimeout(job)};
- },[pair]);
+ },[pair,apiFetch]);
  async function testRecord(on:boolean){
-  if(pairRef.current||busy.current||!engine.current?.connected)return;
+  if(busy.current||!engine.current?.connected||active.current)return;
+  if(on&&(testOwn.current||!canStart(state.current)||(pairRef.current&&(!scorebook||latest.current))))return;
   if(!on&&!testOwn.current)return;
   setBusy(true);setProblem('');
   try{
@@ -347,24 +377,31 @@ function DjiCamera({visible,close}:{visible:boolean,close:()=>void}){
   {problem&&<p role="alert" className="alert">{problem}</p>}
   <section className="framing"><label>Camera name<input maxLength={40} value={name} disabled={!!active.current||working} onChange={e=>{setName(e.target.value);nameRef.current=e.target.value.trim()||'DJI Action 5 Pro';try{localStorage.setItem('barn-dji-name',nameRef.current)}catch{}}}/></label>
    <div className="meter"><div><small>DJI STATUS</small><strong className={recording?'rec':''}>{recording?'Recording':online?'Connected':'Not connected'}</strong></div><b>{recording?fmt(status!.seconds*1000):'0:00'}</b></div>
-   {status&&<>{status.battery!==null&&status.battery<=20&&<p className="alert" role="alert">Low DJI battery. Connect continuous power before the next game.</p>}{status.capacity!==null&&status.capacity<1024&&<p className="alert" role="alert">Low DJI storage. Check SD card space before recording.</p>}<div className="vision-line"><b>{status.resolution}{status.fps?' · '+status.fps+' FPS':''}</b><b>{status.battery===null?'Battery —':status.battery+'% battery'}</b></div><small>{status.capacity===null?'Storage unknown':(status.capacity/1024).toFixed(1)+' GB free'} · {status.mode===1?'Video mode':'Set normal Video mode on the camera'}</small></>}
+   {status&&<>{status.battery!==null&&status.battery<=20&&<p className="alert" role="alert">Low DJI battery. Connect continuous power before the next game.</p>}{status.capacity!==null&&status.capacity<1024&&<p className="alert" role="alert">Check free space on the DJI. The SD card reports {status.capacity} MB free. Internal storage may still be available.</p>}<div className="vision-line"><b>{status.resolution}{status.fps?' · '+status.fps+' FPS':''}</b><b>{status.battery===null?'Battery —':status.battery+'% battery'}</b></div><small>{status.capacity===null?'Storage unknown':(status.capacity/1024).toFixed(1)+' GB free on SD'} · {status.mode===1?'Video mode':'Set normal Video mode on the camera'}</small></>}
    {!online&&<button className="primary" disabled={!supported||working} onClick={()=>void connect()}><Bluetooth size={21}/>{working?'Connecting…':'Connect DJI'}</button>}
    {code&&<p>Confirm pairing code <strong>{code}</strong> on the DJI screen.</p>}
    <p role="status">{info}</p>
+   {online&&!recording&&startBlocker(status)&&<p className="alert" role="alert">{startBlocker(status)}</p>}
+   {recording&&!active.current&&!testOwned&&<p className="alert" role="alert">DJI is already recording outside this session. Check its screen and stop it manually before the next game.</p>}
   </section>
-  {!pair&&<section className="framing"><h2>Test camera control</h2><p>These buttons only control the DJI; they never create or score a BARn game.</p><button className="primary" disabled={!online||working||recording||!canStart(status)} onClick={()=>void testRecord(true)}><Video size={20}/>Start test recording</button>
+  {(!pair||testOwned||(!game&&scorebook&&!archived&&!active.current))&&<section className="framing"><h2>Test camera control</h2><p>These buttons only control the DJI; they never create or score a BARn game.</p><button className="primary" disabled={!online||working||recording||testOwned||!canStart(status)} onClick={()=>void testRecord(true)}><Video size={20}/>Start test recording</button>
    <button className="optional" disabled={!online||working||!recording||!testOwned} onClick={async()=>{try{await engine.current!.highlight();setInfo('Highlight command sent. Verify the highlight on the DJI playback screen.')}catch(e){setProblem(message(e))}}}>Add test highlight</button>
    <button className="primary stop" disabled={!online||working||!testOwned} onClick={()=>void testRecord(false)}><Square size={20}/>Stop test recording</button>
-   <h2>Link a BARn session</h2><p>From BARn Vision → Cameras, copy the current event pairing link and paste it here.</p><input value={link} onChange={e=>setLink(e.target.value)} type="url" placeholder="Paste private camera pairing link" autoComplete="off"/><button className="primary" disabled={!link.trim()||working||recording||testOwned} onClick={()=>{try{const url=new URL(link.trim());if(url.origin!=='https://barn-court-cam.feynylon16.chatgpt.site')throw Error('Use the existing BARn Vision camera link.');const p=nativePair(Number(url.searchParams.get('event')));if(!p)throw Error('The link is missing its event.');applyPair(p);setLink('')}catch(e){setProblem(message(e))}}}>Link session</button></section>}
+  </section>}
+  {!pair&&<section className="framing"><h2>Link a BARn session</h2><p>From BARn Vision → Cameras, copy the current event pairing link and paste it here.</p><input value={link} onChange={e=>setLink(e.target.value)} type="url" placeholder="Paste private camera pairing link" autoComplete="off"/><button className="primary" disabled={!link.trim()||working||recording||testOwned} onClick={()=>{try{const url=new URL(link.trim());if(url.origin!=='https://barn-court-cam.feynylon16.chatgpt.site')throw Error('Use the existing BARn Vision camera link.');const p=nativePair(Number(url.searchParams.get('event')));if(!p)throw Error('The link is missing its event.');applyPair(p);setLink('')}catch(e){setProblem(message(e))}}}>Link session</button></section>}
   {pair&&<section className="framing"><div className="vision-line"><h2>Automatic game recording</h2><span className={'signal '+(scorebook?'on':'')}><Radio size={16}/>{scorebook?'Scorebook online':'Scorebook offline'}</span></div>
-   <small>{primary?'Main video clock · ':''}{archived?'Session ended':enabled?'Enabled · controlled from Gameday':'Not enabled'}</small>
+   <small>{primary?'Main video clock · ':''}{archived?'Session ended':testOwned?'Stop test recording before starting play':enabled?'Starts when positions are confirmed. Stops at game end.':'Waiting to arm'}</small>
    {!enabled&&<button className="primary" disabled={!online||!scorebook||archived||working||pairEnded.current||(!active.current&&!canStart(status))} onClick={()=>{autoIntent.current=true;setArmed(true);setInfo('Automatic recording enabled. Start and end games normally from Gameday.')}}><CheckCircle size={20}/>Enable automatic recording</button>}
    {enabled&&!active.current&&<button className="optional" onClick={()=>{autoIntent.current=false;setArmed(false);setInfo('Automatic recording paused.')}}>Pause automatic recording</button>}
-   {active.current&&<button className="primary stop" disabled={!online||working} onClick={()=>void stopTake('Manual stop from this camera controller.')}><Square size={20}/>Stop recording on DJI</button>}
+   {isConfirmed(game)&&failedGame.current===game.sgid&&!active.current&&<button className="primary" disabled={!online||!scorebook||archived||working||testOwned||!canStart(status)} onClick={()=>{
+    if(active.current||busy.current||!canStart(state.current)||retry.current!==null||latest.current?.sgid!==game.sgid||failedGame.current!==game.sgid)return;
+    autoIntent.current=true;setArmed(true);retry.current=game.sgid;setInfo('Checking this game before retrying…');
+   }}><Video size={20}/>Retry DJI start for Game {game.number}</button>}
+   {active.current&&<button className="primary stop"  disabled={!online||working} onClick={()=>void stopTake('Manual stop from this camera controller.')}><Square size={20}/>Stop recording on DJI</button>}
    {game&&<p><b>Game {game.number}</b> · {game.team1.join(' & ')} vs {game.team2.join(' & ')}{!game.opening?.confirmedAt&&' · Waiting for positions'}</p>}
    {active.current&&!online&&<p role="alert">Stop has not been confirmed. Reconnect or check the camera physically.</p>}
   </section>}
-  {pair&&!active.current&&!recording&&<section className="framing"><button className="btn btn-secondary" onClick={()=>{autoIntent.current=false;setArmed(false);pairRef.current=null;setPair(null);setScorebook(false);setArchived(false);try{sessionStorage.removeItem('barn-dji-last-link');sessionStorage.removeItem('barn-dji-event')}catch{};setInfo('Session unlinked. Test recording or link a different session.')}}>Unlink session / run camera test</button></section>}
+  {pair&&!active.current&&!recording&&!testOwned&&!working&&<section className="framing"><button className="btn btn-secondary" onClick={()=>{autoIntent.current=false;setArmed(false);pairRef.current=null;setPair(null);setScorebook(false);setArchived(false);setGame(null);latest.current=null;retry.current=null;failedGame.current=null;try{sessionStorage.removeItem('barn-dji-last-link');sessionStorage.removeItem('barn-dji-event')}catch{};setInfo('Session unlinked. Test recording or link a different session.')}}>Unlink session / run camera test</button></section>}
   {pair&&<section className="framing"><h2>Court action highlights</h2><div className="monitor-info"><div><b>{markCounts.sent}</b><span>Commands sent</span></div><div><b>{markCounts.missed}</b><span>Missed</span></div><div><b>{markCounts.uncertain}</b><span>Uncertain</span></div></div>
    {recent.map((v,i)=><small key={i}>{v}</small>)}<p>Each new court action during recording sends a DJI highlight command. Exact action times, players and categories remain in the scorebook. Native marks are not individually acknowledged; delayed commands are not sent at the wrong time.</p></section>}
   <section className="framing"><h2>Camera setup</h2><p>Turn wireless connection on. Set normal Video mode (4K or 1080p, 60 FPS), turn pre-record and loop recording off, and keep auto power-off disabled or at its longest setting. Keep DJI and the Android tablet powered, and BARn Boys open and awake in Chrome. Minimize this panel instead of opening a different tab.</p><p>Bluetooth controls recording and highlights only. Live DJI video and automatic file retrieval are not enabled. Footage stays on the DJI's SD card or internal storage.</p><button className="btn btn-secondary" onClick={close}>Minimize and return to game</button></section>
