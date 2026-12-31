@@ -1,0 +1,46 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<meta name="theme-color" content="#173d32">
+<meta name="apple-mobile-web-app-capable" content="yes">
+<meta name="apple-mobile-web-app-title" content="BARnBoy">
+<link rel="manifest" href="/manifest.webmanifest">
+<link rel="apple-touch-icon" href="/apple-touch-icon.png">
+<link rel="stylesheet" href="/install.css">
+<title>Install BARn Boys</title>
+<script src="/install.js" defer></script>
+</head>
+<body>
+<main>
+  <header>
+    <img src="/apple-touch-icon.png" alt="" width="80" height="80">
+    <h1>BARn Boys</h1>
+    <p>Put the app on your home screen.</p>
+  </header>
+  <button id="install" type="button" hidden>Install BARn Boys</button>
+  <section id="iphone" aria-labelledby="iphone-title">
+    <h2 id="iphone-title">iPhone &amp; iPad</h2>
+    <ol>
+      <li>Open this page in <strong>Safari</strong>.</li>
+      <li>Tap <strong>Share</strong> <span class="share-symbol" aria-hidden="true">↑</span> (in the page menu, if needed).</li>
+      <li>Tap <strong>Add to Home Screen</strong>.</li>
+      <li>Turn on <strong>Open as Web App</strong>, if shown, and tap <strong>Add</strong>.</li>
+    </ol>
+  </section>
+  <section id="android" aria-labelledby="android-title">
+    <h2 id="android-title">Android</h2>
+    <ol>
+      <li>Open this page in <strong>Chrome</strong>.</li>
+      <li>Tap the <strong>⋮</strong> menu.</li>
+      <li>Choose <strong>Add to Home screen</strong> or <strong>Install app</strong>, then confirm.</li>
+    </ol>
+  </section>
+  <p id="installed" role="status" hidden>Ready! Open the BARn Boys icon on your home screen.</p>
+  <a class="open" href="/">Open BARn Boys</a>
+  <button id="share" type="button" class="secondary" hidden>Share setup link</button>
+  <p id="share-status" role="status" aria-live="polite"></p>
+</main>
+</body>
+</html>
