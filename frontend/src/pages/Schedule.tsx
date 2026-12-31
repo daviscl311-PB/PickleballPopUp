@@ -19,7 +19,7 @@ function Lineup({day}:{day:Day}) {
   useEffect(() => {
     if (!data || data.status === 'completed' || error) return;
     const refresh = () => { if (!document.hidden) refetch(); };
-    const timer = window.setInterval(refresh, data.status === 'in_progress' ? 15000 : 60000);
+    const timer = window.setInterval(refresh, data.status === 'in_progress' ? 15000 : 30000);
     document.addEventListener('visibilitychange', refresh);
     return () => { clearInterval(timer); document.removeEventListener('visibilitychange', refresh); };
   }, [data,error,refetch]);
@@ -35,7 +35,7 @@ function Lineup({day}:{day:Day}) {
       <div>Resting now · {active.rest.join(', ') || 'Nobody'}</div>
     </div>}
     {!rows.length ? <p style={{marginTop:12}}>Four active players are needed for a doubles lineup.</p> : <>
-      <p style={{fontSize:13,margin:'12px 0'}}>Estimated win chances use past doubles results. Teams and rests can change with the roster.
+      <p style={{fontSize:13,margin:'12px 0'}}>Win chances use finalized doubles results. Upcoming lineups refresh after each completed session; teams and rests may change with the roster.
         {data.limited && ' Limited history for some players. New players start at the same baseline.'}</p>
       {rows.slice(0,limit).map(({team1,team2,rest,win},i) =>
         <article key={first+i} style={{padding:'12px 0',borderTop:'1px solid var(--line)'}}>

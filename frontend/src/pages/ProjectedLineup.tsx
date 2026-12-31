@@ -1,4 +1,4 @@
-import {useMemo,useState} from 'react'
+import {useEffect,useMemo,useState} from 'react'
 import {useApi} from '../hooks/useApi'
 import {useAuth} from '../context/AuthContext'
 import {wasPlayed,type Player,type SubGame} from '../types'
@@ -11,7 +11,15 @@ export default function ProjectedLineup({players,games,id,live,canRun,reload}:{
   players:Player[];games:SubGame[];id:string;live:boolean;canRun:boolean;reload:()=>void
 }){
   const {apiFetch}=useAuth()
-  const {data,error,refetch}=useApi<{games:Game[]}>('/api/games/analytics')
+  const {data,error,refetch}=useApi<{games:Game[]}>('/api/games/analytics?lineupFor='+encodeURIComponent(id))
+  useEffect(()=>{
+    if(live)return
+    const refresh=()=>{if(!document.hidden)refetch()}
+    const timer=window.setInterval(refresh,30000)
+    document.addEventListener('visibilitychange',refresh)
+    window.addEventListener('focus',refresh)
+    return()=>{clearInterval(timer);document.removeEventListener('visibilitychange',refresh);window.removeEventListener('focus',refresh)}
+  },[live,refetch])
   const [busy,setBusy]=useState(false)
   const [warning,setWarning]=useState('')
   const [confirm,setConfirm]=useState('')
@@ -90,7 +98,7 @@ export default function ProjectedLineup({players,games,id,live,canRun,reload}:{
     </div>:<>
     {!!away.length&&<p style={{marginTop:8}}>Out for now · {away.join(', ')}{canRun?' · Use Reset lineup to bring someone back.':''}</p>}
     {names.length<4?<p>Waiting for four active players to project doubles.</p>:<>
-    {!live&&<p style={{fontSize:14}}>Start the session to launch a matchup.</p>}
+    {!live&&<p style={{fontSize:14}}>Updates after each completed session. Start the session to launch a matchup.</p>}
     {error&&<p>Using rotation only. <button className="btn btn-secondary btn-sm" onClick={refetch}>Retry ratings</button></p>}
     {!data&&!error?<p>Balancing teams…</p>:<>
       {rows[0]&&card(rows[0],0)}
