@@ -175,7 +175,7 @@ export default function LiveGameTimer({ players, games, subGame, eventId, apiFet
     if (gameStart && overThreshold && elapsedMs < thresholdMs + 5000) void playScream();
   }, [overThreshold]);
 
-  const {data, error} = useApi<{games: Game[]}>('/api/games/analytics');
+  const {data, error} = useApi<{games: Game[]}>('/api/games/analytics?lineupFor='+encodeURIComponent(eventId.startsWith('test-')?'practice':eventId));
   const lineup = useMemo(() => {
     if (!players || !games) return null;
     const names = [...new Set(players.filter(p => !(p as Player & {away?: boolean}).away)
