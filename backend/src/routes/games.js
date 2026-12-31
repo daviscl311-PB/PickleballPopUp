@@ -5,6 +5,7 @@ const db = require("../db");
 const { requireUser, requireAdmin } = require("../auth");
 const { playerStats, classify } = require("../stats");
 const projections = require("../projections");
+const {lineupHistoryScope} = require("./lineupHistory");
 const { parts, venueTz } = require("../tz");
 
 const router = express.Router();
@@ -268,7 +269,8 @@ async function finishedGames(where, params, includeUncounted = false) {
 }
 
 // One chronological feed for all analytics. Keep phone, account and attendance data out.
-async function analyticsGames(client=db,before=null){
+async function analyticsGames(client=db,{lineupFor}={}){
+    const {join,filter,params}=lineupHistoryScope(lineupFor);
     const {rows}=await client.query(`
       SELECT g.gid, to_char(g.gametime AT TIME ZONE 'UTC' AT TIME ZONE $1,'YYYY-MM-DD') AS day,
         sg.n, sg.opening,
@@ -279,15 +281,20 @@ async function analyticsGames(client=db,before=null){
         SELECT *, row_number() OVER (PARTITION BY gid ORDER BY createdat, sgid)::int AS n
         FROM subgames WHERE status IN ('completed','uncounted')
       ) sg JOIN games g ON sg.gid=g.gid
+      ${join}
       JOIN subgameplayers p ON p.sgid=sg.sgid JOIN users u ON u.uid=p.uid
-      WHERE sg.status='completed' ${before ? 'AND (g.gametime,g.gid) < ($2::timestamp,$3::integer)' : ''}
+      WHERE sg.status='completed' ${filter}
       GROUP BY g.gid,g.gametime,sg.n,sg.sgid,sg.createdat,sg.team1score,sg.team2score,sg.opening
-      ORDER BY g.gametime,g.gid,sg.createdat,sg.sgid`,before?[venueTz(),before.gametime,before.gid]:[venueTz()]);
+      ORDER BY g.gametime,g.gid,sg.createdat,sg.sgid`,[venueTz(),...params]);
     return rows.map(({opening,...g})=>({...g,starts:startsFor(opening,g.leftside,g.rightside,g.a,g.b)}));
 }
 router.get('/analytics',requireUser,async(req,res)=>{
   try{
-    res.set('Cache-Control','private, no-store').json({today:parts().ymd,games:await analyticsGames()});
+    const target=req.query.lineupFor;
+    if(target!==undefined&&target!=='practice'&&(typeof target!=='string'||!/^\d+$/.test(target)||!visionId(target)))
+      return res.status(400).json({error:'Invalid lineup event.'});
+    const lineupFor=target===undefined?undefined:target==='practice'?null:Number(target);
+    res.set('Cache-Control','private, no-store').json({today:parts().ymd,games:await analyticsGames(db,{lineupFor})});
   }catch(e){console.error(e);res.status(500).json({error:'Could not load player analytics'});}
 });
 
@@ -553,7 +560,7 @@ router.get('/:id/projection', async (req, res) => {
     const state = {...empty, offset:played.length, active};
     if (names.length < 4) return res.json(state);
     const {project} = await import('../../../frontend/src/pages/rotation.ts');
-    const rows = project(names, active ? [...played,active] : played, await analyticsGames(), id, 18);
+    const rows = project(names, active ? [...played,active] : played, await analyticsGames(db,{lineupFor:id}), id, 18);
     res.json({...state, rows, limited:rows.some(row => row.limited)});
   } catch (e) {
     console.error('Schedule preview failed', e.message);
@@ -644,7 +651,7 @@ async function saveLineup(req, res, mode) {
         let projection=null;
         if(mode==='start'&&team1.length===2){
           const {rows:[event]}=await client.query('SELECT gid,gametime FROM Games WHERE gid=$1',[req.params.id]);
-          if(event)projection=projections.pregame(await analyticsGames(client,event),canonical.slice(0,2),canonical.slice(2));
+          if(event)projection=projections.pregame(await analyticsGames(client,{lineupFor:Number(event.gid)}),canonical.slice(0,2),canonical.slice(2));
         }
         const {rows}= mode==='start'
           ? await client.query("INSERT INTO SubGames (GID,Status,DurationMinutes,Projection) VALUES ($1,'in_progress',$2,$3) RETURNING SGID",[req.params.id,duration,projection])
