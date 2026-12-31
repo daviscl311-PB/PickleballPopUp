@@ -14,7 +14,7 @@ type RemoteStatus=CameraStatus & {cameras?:{
   device:string,name:string,online:boolean,state:string,sgid:number|string|null,label:string,detail:string
 }[]}
 type Mark={player?:string|null,marker:string,sgid:number,kind:string,tapped:number,video:number|null,mine:boolean,removed?:boolean}
-type Props={id:string,user:string,games:SubGame[],setup?:ReactNode,chooseTeams?:()=>void,endGame?:()=>void,request:<T>(path:string,opts?:RequestInit)=>Promise<T>,exit:()=>void}
+type Props={id:string,user:string,games:SubGame[],setup?:ReactNode,onBackedOut?:(sgid:number)=>void,chooseTeams?:()=>void,endGame?:()=>void,request:<T>(path:string,opts?:RequestInit)=>Promise<T>,exit:()=>void}
 const kinds=['Body Bag','Net Cord','Outburst','Great Rally','Winner','Replay']
 const colors=['#ff9476','#c5f572','#ffcb65','#8ee8db','#a3cbff','#d5bbff']
 function clock(ms:number){
@@ -64,7 +64,7 @@ const style=`
 #court .finish{background:#513326;color:#ffdfbc}
 @media(orientation:landscape) and (max-height:550px){#court .pad{grid-template-columns:repeat(3,1fr)}#court .pad button{min-height:66px}#court section{gap:5px}}
 `
-export default function CourtRemote({id,user,games:incoming,request,exit,setup,chooseTeams,endGame}:Props){
+export default function CourtRemote({id,user,games:incoming,request,exit,setup,onBackedOut,chooseTeams,endGame}:Props){
   const test=id.startsWith('test-')
   const key='court.v1.'+id+'.'+user, url='/api/games/'+id+'/markers'
   const [now,setNow]=useState(Date.now), delta=useRef(0)
@@ -193,7 +193,7 @@ export default function CourtRemote({id,user,games:incoming,request,exit,setup,c
       {active&&setup&&<details className="positions" key={active.sgid} open={!confirmed}>
         <summary>{confirmed?'Review or correct positions':'Set positions · use the main camera view'}</summary>
         <small>{confirmed?'Corrections keep the same recording.':'Confirm once to start the clock and all ready cameras. Check each camera before serving.'}</small>
-        <OpeningCourt record subGame={active} eventId={id} apiFetch={request} canPosition onConfirmed={()=>toggleSetup(false)}
+        <OpeningCourt record onBackedOut={onBackedOut} subGame={active} eventId={id} apiFetch={request} canPosition onConfirmed={()=>toggleSetup(false)}
           onSaved={map=>saveMap({id:active.sgid,map})}/>
       </details>}
       {confirmed&&endGame&&<button className="finish" onClick={endGame}>End game · save score to stop cameras</button>}

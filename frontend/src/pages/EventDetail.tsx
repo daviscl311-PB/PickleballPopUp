@@ -1,7 +1,7 @@
 import CourtRemote from './CourtRemote';
 import './gameday.css';
 import ProjectedLineup from './ProjectedLineup';
-import { useState, useEffect, FormEvent } from 'react';
+import { useState, useEffect, useRef, FormEvent } from 'react';
 import { useParams, useLocation, useNavigate, Link } from 'react-router-dom';
 import { useAuth } from '../context/AuthContext';
 import { useNotification } from '../hooks/useApi';
@@ -225,6 +225,16 @@ export default function EventDetail() {
   const [addName, setAddName] = useState('');
   const [confirmRemove, setConfirmRemove] = useState<string | null>(null);
 
+  // Let an accepted back-out take effect immediately, even if a slow poll
+  // sent before it returns an out-of-date court. Keep the DJI bridge mounted.
+  const courtRevision = useRef(0);
+  const onBackedOut = (sgid:number) => {
+    courtRevision.current++;
+    setScoringSubGame(null);
+    setShowTeamPicker(false);
+    setSubGames(prev => prev.filter(g => g.sgid !== sgid));
+  };
+
   const load = async () => {
     if (!id) return;
     setLoading(true);
@@ -256,12 +266,14 @@ export default function EventDetail() {
     if (!liveStatus || liveStatus === 'completed') return;
     const same = <T,>(prev: T, next: T) => (JSON.stringify(prev) === JSON.stringify(next) ? prev : next);
     const t = setInterval(async () => {
+      const rev = courtRevision.current;
       try {
         const [events, fresh, roster] = await Promise.all([
           apiFetch<Game[]>(`/api/games?username=${username}`),
           apiFetch<SubGame[]>(`/api/games/${id}/subgames`),
           apiFetch<Player[]>(`/api/games/${id}/players`),
         ]);
+        if (rev !== courtRevision.current) return;
         const ev = events.find(g => String(g.gid ?? g.GID) === String(id));
         if (ev) setEvent(prev => same(prev, ev));
         setSubGames(prev => same(prev, fresh));
@@ -362,7 +374,7 @@ export default function EventDetail() {
   if(new URLSearchParams(route.search).get('remote')==='1'){
     const manage=canRun&&!isCompleted;
     return <>
-      <CourtRemote key={id} id={id!} games={subGames} user={username || ''} request={apiFetch} exit={()=>navigate(route.pathname,{replace:true})}
+      <CourtRemote onBackedOut={manage&&isInProgress?onBackedOut:undefined} key={id} id={id!} games={subGames} user={username || ''} request={apiFetch} exit={()=>navigate(route.pathname,{replace:true})}
         setup={manage?<VisionPanel id={id!} apiFetch={apiFetch}/>:undefined}
         chooseTeams={manage&&isInProgress&&!activeSubGame&&players.length>=2?()=>setShowTeamPicker(true):undefined}
         endGame={isAdmin&&activeSubGame?()=>setScoringSubGame(activeSubGame):undefined}/>
@@ -435,7 +447,7 @@ export default function EventDetail() {
     return (
       <>
         <div style={{position:"fixed",top:12,left:12,zIndex:1001}}>{remoteLink}</div>
-        <LiveGameTimer canPosition={canRun} players={players} games={subGames} subGame={activeSubGame} eventId={id!} apiFetch={apiFetch} onEndGame={isAdmin ? () => setScoringSubGame(activeSubGame) : undefined} isAdmin={isAdmin} vision={canRun?<VisionPanel id={id!} compact apiFetch={apiFetch}/>:undefined} />
+        <LiveGameTimer onBackedOut={canRun&&isInProgress?onBackedOut:undefined} canPosition={canRun} players={players} games={subGames} subGame={activeSubGame} eventId={id!} apiFetch={apiFetch} onEndGame={isAdmin ? () => setScoringSubGame(activeSubGame) : undefined} isAdmin={isAdmin} vision={canRun?<VisionPanel id={id!} compact apiFetch={apiFetch}/>:undefined} />
         {scoringSubGame?.sgid === activeSubGame.sgid && (
           <ScoreEntryModal key={activeSubGame.sgid}
             subGame={scoringSubGame}
