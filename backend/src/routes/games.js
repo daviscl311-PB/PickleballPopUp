@@ -44,21 +44,75 @@ const cameraHex=(s,n)=>typeof s==='string'&&s.length===n&&/^[a-f0-9]+$/i.test(s)
 const visionId=v=>Number.isSafeInteger(Number(v))&&Number(v)>0&&Number(v)<=2147483647;
 const cameraStates=['waiting','ready','recording','saving','error','offline'];
 const cameraClipStates=['recording','local','uploading','verified','error'];
+// Durable delivery receipts for Bluetooth highlight commands. A sent receipt
+// means the bridge wrote the command, not that the camera verified the mark.
+const markerUuid=v=>typeof v==='string'&&/^[a-f0-9]{8}(-[a-f0-9]{4}){3}-[a-f0-9]{12}$/i.test(v);
+let djiHighlightTable;
+function prepareDjiHighlights(){
+  return djiHighlightTable ||= prepareMarkers().then(()=>db.query(`CREATE TABLE IF NOT EXISTS BarnVisionDjiHighlights (
+    gid integer NOT NULL REFERENCES Games(gid) ON DELETE CASCADE,
+    marker uuid NOT NULL REFERENCES CourtMarkers(marker) ON DELETE CASCADE,
+    device text NOT NULL, status text NOT NULL, received timestamptz NOT NULL DEFAULT now(),
+    PRIMARY KEY(gid,marker,device))`)).catch(e=>{djiHighlightTable=null;throw e});
+}
+async function djiHighlights(id,device,b,sgid,videoStart){
+  await prepareDjiHighlights();
+  const accepted=[];
+  if(Array.isArray(b.highlights)){
+    for(const h of b.highlights.slice(0,20)){
+      if(!h||!markerUuid(h.marker)||!['sent','missed','uncertain'].includes(h.status))continue;
+      const {rows}=await db.query(`INSERT INTO BarnVisionDjiHighlights(gid,marker,device,status)
+        SELECT g.gid,m.marker,$2,$4 FROM CourtMarkers m JOIN SubGames g ON g.sgid=m.sgid
+        WHERE g.gid=$1 AND m.marker=$3
+        ON CONFLICT(gid,marker,device) DO UPDATE SET status=BarnVisionDjiHighlights.status
+        RETURNING marker::text`,[id,device,h.marker,h.status]);
+      if(rows.length)accepted.push(h.marker);
+    }
+  }
+  let markers=[];
+  if(b.state==='recording'&&sgid&&videoStart){
+    const {rows}=await db.query(`SELECT m.marker::text,m.sgid,m.player,m.kind,m.tapped::float8 AS tapped
+      FROM CourtMarkers m JOIN SubGames g ON g.sgid=m.sgid
+      WHERE g.gid=$1 AND m.sgid=$2 AND NOT m.removed AND m.tapped >= $3
+      AND NOT EXISTS(SELECT 1 FROM BarnVisionDjiHighlights h WHERE h.gid=$1 AND h.device=$4 AND h.marker=m.marker)
+      ORDER BY m.tapped,m.marker LIMIT 100`,[id,sgid,videoStart,device]);
+    markers=rows;
+  }
+  return {markers,accepted};
+}
+
 // Registered before the ordinary authenticated mutation middleware: only the
 // dedicated hashed pairing token is accepted, no normal account token is shared.
-router.post('/:id/vision/device',async(req,res)=>{
+router.post('/:id/vision/device',(req,res)=>visionDevice(req,res,false));
+// Authenticated host/admin controller: reuse the event's camera session, without resetting existing iPhones.
+router.post('/:id/vision/dji-device',requireUser,hostOrAdmin,(req,res)=>visionDevice(req,res,true));
+async function visionDevice(req,res,native=false){
   res.set('Cache-Control','private, no-store');
   const id=Number(req.params.id), token=req.get('x-barn-vision-token'), b=req.body||{};
-  if(!visionId(id)||!cameraHex(token,64)||!cameraHex(b.device,32)||!cameraStates.includes(b.state))
+  if(!visionId(id)||(!native&&!cameraHex(token,64))||!cameraHex(b.device,32)||!cameraStates.includes(b.state)||(native&&b.dji!==true))
     return res.status(401).json({error:'Use a valid camera pairing link.'});
   try{
     await prepareVision();
-    const hash=cameraTokenHash(token);
+    let hash=native?null:cameraTokenHash(token);
+    if(native){
+      const {rows:[event]}=await db.query('SELECT status FROM Games WHERE gid=$1',[id]);
+      if(!event)return res.status(404).json({error:'Session not found.'});
+      const {rows:[existing]}=await db.query('SELECT token_hash,expires FROM BarnVisionPair WHERE gid=$1',[id]);
+      if(!existing||Date.parse(existing.expires)<=Date.now()){
+        if(event.status==='completed')return res.status(409).json({error:'Session is finished.'});
+        await db.query(`INSERT INTO BarnVisionPair(gid,token_hash,expires,state) VALUES($1,$2,now()+interval '24 hours','waiting')
+          ON CONFLICT(gid) DO UPDATE SET token_hash=excluded.token_hash,expires=excluded.expires,state='waiting',device=null,seen=null,label=null,detail=null,sgid=null,video_start=null
+          WHERE BarnVisionPair.expires<=now()`,[id,cameraTokenHash(crypto.randomBytes(32).toString('hex'))]);
+      }
+      const {rows:[p]}=await db.query('SELECT token_hash FROM BarnVisionPair WHERE gid=$1 AND expires>now()',[id]);
+      if(!p)return res.status(409).json({error:'Session camera connection expired.'});
+      hash=p.token_hash;
+    }
     // Keep the original camera as the stable scorebook clock; each additional
     // phone registers independently under the same expiring event credential.
     const {rows:[pair]}=await db.query(`UPDATE BarnVisionPair SET device=COALESCE(device,$3)
       WHERE gid=$1 AND token_hash=$2 AND expires>now() RETURNING gid,device`,[id,hash,b.device]);
-    if(!pair)return res.status(401).json({error:'Camera pairing expired. Re-pair from the event.'});
+    if(!pair)return res.status(native?409:401).json({error:'Camera pairing expired. Re-pair from the event.'});
     const name=String(b.name||'Court camera').trim().slice(0,40)||'Court camera';
     const {rows:[registered]}=await db.query(`INSERT INTO BarnVisionDevices(gid,token_hash,device,name)
       SELECT $1,$2,$3,$4 WHERE EXISTS(SELECT 1 FROM BarnVisionDevices WHERE gid=$1 AND token_hash=$2 AND device=$3)
@@ -92,12 +146,16 @@ router.post('/:id/vision/device',async(req,res)=>{
       WHERE gid=$1 AND token_hash=$2 AND device=$3`,fields);
     await db.query(`UPDATE BarnVisionPair SET seen=now(),state=$4,label=$5,detail=$6,sgid=$7,video_start=$8
       WHERE gid=$1 AND token_hash=$2 AND device=$3`,fields);
-    res.json({now:Date.now(),eventStatus:event?.status||'completed',ack,primary:pair.device===b.device,game:current?{
+    let dji;
+    // Only a DJI controller opts in; existing iPhone recording heartbeats and
+    // score entry stay independent even if the highlight database is unavailable.
+    if(native)try{dji=await djiHighlights(id,b.device,b,sgid,videoStart)}catch(e){console.error('DJI highlights:',e.message);dji={unavailable:true,markers:[],accepted:[]}}
+    res.json({now:Date.now(),eventStatus:event?.status||'completed',ack,primary:pair.device===b.device,...(dji?{dji}:{}),game:current?{
       sgid:Number(current.sgid),number:games.findIndex(g=>g.sgid===current.sgid)+1,
       team1:current.team1,team2:current.team2,opening,startedat:current.startedat
     }:null});
   }catch(e){console.error('BARn Vision device:',e.message);res.status(503).json({error:'Camera sync temporarily unavailable. Game controls are unaffected.'});}
-});
+}
 
 // Every change (anything but GET) needs a signed-in user, and the acting username always comes from the login token,
 // never from the request body, so nobody can act as the host or as another player by sending their name.
