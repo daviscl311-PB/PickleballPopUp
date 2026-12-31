@@ -198,7 +198,7 @@ function VisionPanel({id,compact=false,apiFetch}:{id:string;compact?:boolean;api
     {cameras.length>0&&<div style={{display:'grid',gap:6}}>{cameras.map(c=><div key={c.device} style={{display:'flex',alignItems:'center',justifyContent:'space-between',gap:8,borderTop:'1px solid var(--border)',paddingTop:6}}><b>{c.name}{c.primary?' (main clock)':''}</b><small>{c.online?c.state==='recording'?'● Recording':c.state==='saving'?'Saving':c.state==='ready'?'Ready':c.state:'Offline'}</small></div>)}</div>}
     <div style={{display:'flex',gap:8,flexWrap:'wrap'}}><a className="btn btn-primary" href={liveView} target="_blank" rel="noopener noreferrer">Watch live</a>
       <a className="btn btn-secondary" href={cameraSite+'/?role=clips'} target="_blank" rel="noopener noreferrer">Saved videos</a>
-      <button className="btn btn-secondary" disabled={busy||cameras.some(c=>c.state==='recording'||c.state==='saving')} onClick={()=>void pair()}>{busy?'Preparing…':status?.paired?'Reset pairing':'Pair cameras'}</button></div>
+      <button className="btn btn-secondary" disabled={!status||busy||cameras.some(c=>c.online&&(c.state==='recording'||c.state==='saving'))} onClick={()=>void pair()}>{busy?'Preparing…':status?.paired?'Reset pairing':'Pair cameras'}</button></div>
     {link?<div style={{display:'grid',gap:8}}><small>Use this same private link on each recording phone (up to six). Give each camera a distinct name, sign in if required, and enable it. Link expires in 24 hours.</small><a className="btn btn-secondary" href={link} target="_blank" rel="noopener noreferrer">Open recording camera</a><button className="btn btn-secondary" onClick={()=>void navigator.clipboard.writeText(link).then(()=>setCopied(true)).catch(()=>setError('Copy the camera link manually.'))}>{copied?'Copied':'Copy link for another camera'}</button></div>:status?.paired?<small>To add another phone, use the pairing link from an already connected camera. Reset pairing only when no camera is recording or saving.</small>:null}
     {error&&<p role="alert" style={{color:'var(--danger)'}}>{error}</p>}
   </section>;
@@ -359,8 +359,19 @@ export default function EventDetail() {
       }, 0) / timedGames.length
     : null;
 
-  if(new URLSearchParams(route.search).get('remote')==='1')
-    return <CourtRemote key={id} id={id!} games={subGames} user={username || ''} request={apiFetch} exit={()=>navigate(route.pathname,{replace:true})} />;
+  if(new URLSearchParams(route.search).get('remote')==='1'){
+    const manage=canRun&&!isCompleted;
+    return <>
+      <CourtRemote key={id} id={id!} games={subGames} user={username || ''} request={apiFetch} exit={()=>navigate(route.pathname,{replace:true})}
+        setup={manage?<VisionPanel id={id!} apiFetch={apiFetch}/>:undefined}
+        chooseTeams={manage&&isInProgress&&!activeSubGame&&players.length>=2?()=>setShowTeamPicker(true):undefined}
+        endGame={isAdmin&&activeSubGame?()=>setScoringSubGame(activeSubGame):undefined}/>
+      {manage&&isInProgress&&!activeSubGame&&showTeamPicker&&<TeamPickerModal players={players} eventId={id!} apiFetch={apiFetch}
+        onClose={()=>setShowTeamPicker(false)} onStarted={()=>{setShowTeamPicker(false);void load()}}/>}
+      {isAdmin&&activeSubGame&&scoringSubGame?.sgid===activeSubGame.sgid&&<ScoreEntryModal key={activeSubGame.sgid}
+        subGame={scoringSubGame} apiFetch={apiFetch} onClose={()=>setScoringSubGame(null)} onEnded={()=>void load()}/>}
+    </>;
+  }
   const remoteLink = <Link className="btn btn-secondary" to="?remote=1">Court Remote</Link>;
 
   const rosterControls = <>
