@@ -220,32 +220,42 @@ export default function LiveGameTimer({ players, games, subGame, eventId, apiFet
         #liveCourt .upcoming span {display:inline-block;max-width:100%;margin:0 .6em}
         #liveCourt .actions {display:flex;gap:12px;align-items:center;justify-content:center;flex-wrap:wrap}
         #liveCourt .actions button {min-height:48px}
+        #liveCourt .match-sides {display:grid;grid-template-columns:minmax(0,1fr) auto minmax(0,1fr);align-items:center;gap:12px;margin:12px auto;max-width:860px}
+        #liveCourt .match-side {border:1px solid #ffffff30;padding:12px 6px;border-radius:12px;display:flex;flex-direction:column;gap:5px;min-width:0;background:#214e3c}
+        #liveCourt .match-side.receive {background:#204b59}
+        #liveCourt .match-side small {color:#d4ff9b;font-weight:800;text-transform:uppercase;letter-spacing:.04em}
+        #liveCourt .match-side.receive small {color:#bce9ff}
+        #liveCourt .match-side strong {font-size:clamp(22px,4vw,44px);line-height:1.1;overflow-wrap:anywhere}
+        #liveCourt .position-details summary {cursor:pointer;font-size:16px;min-height:44px;display:list-item;padding:11px}
+        #liveCourt .position-details:not([open]) {margin:0}
+        #liveCourt .actions .end-score {width:100%;min-height:clamp(56px,9vh,82px);font-size:clamp(19px,3vw,30px);font-weight:850;text-transform:uppercase;justify-content:center}
+        #liveCourt .court-more {margin:0 auto;max-width:900px;width:100%}
+        #liveCourt .court-more summary {cursor:pointer;padding:12px;min-height:44px;color:#d0d8d5}
+        #liveCourt .upcoming {border:1px solid #ffffff38;border-radius:12px;padding:12px;background:#ffffff06}
+        #liveCourt .timer {margin:10px 0}
+        @media(max-width:560px){#liveCourt .match-sides {gap:5px}#liveCourt .match-side strong{font-size:clamp(19px,6vw,28px)}}
+
         #liveCourt .actions .btn-primary {color:#112d25;background:#bef36d}
         @media(max-height:560px){#liveCourt main{gap:6px}#liveCourt .current{padding:6px}#liveCourt .sides{margin:6px 0}#liveCourt .actions{position:sticky;bottom:0;background:var(--charcoal);padding:5px}}
       `}</style>
       <main>
-      <nav aria-label="Live game navigation" style={{display:'flex',flexWrap:'wrap',gap:8,justifyContent:'center',alignItems:'center'}}>
+      <details className="court-more"><summary>More controls &amp; navigation</summary><nav aria-label="Live game navigation" style={{display:'flex',flexWrap:'wrap',gap:8,justifyContent:'center',alignItems:'center'}}>
         <Link className="btn btn-secondary" to="/events">Events</Link>
         <Link className="btn btn-secondary" to="/history">Results</Link>
         <Link className="btn btn-secondary" to="/leaderboard">Leaderboard</Link>
         <Link className="btn btn-secondary" to="/player-analytics">BARnalytics</Link>
         <Link className="btn btn-secondary" to={'/barn-vision?event='+eventId}>BARn Vision</Link>
         {canPosition&&<button className="btn btn-secondary" onClick={()=>setCourtDisplay(v=>!v)}>{fullScreen?'Exit full screen':'Full court display'}</button>}
-      </nav>
-      <div className="timer" role="timer" style={{color:overThreshold ? '#ff8d80' : 'white'}}>{formatElapsed(elapsedMs)}</div>
-      {!gameStart&&<b style={{color:"#ffda90"}}>Confirm starting positions to start the game clock</b>}
-      {vision}
+      </nav></details>
       <section className="current" aria-label="Current game">
-        <h1>Playing now{lineup && ' · Game ' + lineup.number}</h1>
-        <OpeningCourt key={subGame.sgid} subGame={subGame} eventId={eventId} apiFetch={apiFetch} canPosition={canPosition} onConfirmed={time=>setConfirmed({sgid:subGame.sgid,time})}/>
+        <h1>{gameStart?'Now playing':'Confirm positions'}{lineup && ' · Game ' + lineup.number}</h1>
+        <div className="timer" role="timer" style={{color:overThreshold ? '#ff8d80' : 'white'}}>{formatElapsed(elapsedMs)}</div>
+        {!gameStart&&<b style={{color:"#ffda90"}}>Confirm starting positions to start the game clock</b>}
+        {gameStart&&<div className="match-sides"><div className="match-side"><small>Serving side</small>{subGame.team1.map(n=><strong key={n}>{n}</strong>)}</div><b>VS</b><div className="match-side receive"><small>Receiving side</small>{subGame.team2.map(n=><strong key={n}>{n}</strong>)}</div></div>}
+        <details className="position-details" open={!gameStart}><summary>{gameStart?'Starting positions · edit or review':'Court positions · tap to swap'}</summary><OpeningCourt key={subGame.sgid} subGame={subGame} eventId={eventId} apiFetch={apiFetch} canPosition={canPosition} onConfirmed={time=>setConfirmed({sgid:subGame.sgid,time})}/></details>
         {lineup && <div className="bench"><b>Resting now · </b>{lineup.rest.join(', ') || 'Nobody'}</div>}
       </section>
       <div className="actions">
-      {isAdmin && (
-        <button onClick={scream} className="btn btn-secondary btn-lg">
-          Scream
-        </button>
-      )}
 
       {locked && (
         <button onClick={enableSound} className="btn btn-secondary" style={{ position: fullScreen?'fixed':'static', top: 12, right: 10, fontSize: 14, padding: 10 }}>
@@ -254,8 +264,8 @@ export default function LiveGameTimer({ players, games, subGame, eventId, apiFet
       )}
 
       {onEndGame ? (
-        <button onClick={onEndGame} className="btn btn-primary btn-lg">
-          End Game
+        <button onClick={onEndGame} className="btn btn-primary btn-lg end-score">
+          End game &amp; enter score
         </button>
       ) : (
         <div style={{ color: 'rgba(255,255,255,0.7)', fontSize: 15 }}>An admin will record the final score.</div>
@@ -271,6 +281,8 @@ export default function LiveGameTimer({ players, games, subGame, eventId, apiFet
           <div>Resting next · {lineup.next.rest.join(', ') || 'Nobody'}</div>
         </> : lineup.count < 4 ? 'Need four players for doubles' : error ? 'Projection unavailable' : 'Checking lineup…'}
       </section>}
+      {vision}
+      {isAdmin&&<div><button onClick={scream} className="btn btn-secondary">Scream</button></div>}
       </main>
     </div>
   );

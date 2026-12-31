@@ -1,4 +1,5 @@
 import CourtRemote from './CourtRemote';
+import './gameday.css';
 import ProjectedLineup from './ProjectedLineup';
 import { useState, useEffect, FormEvent } from 'react';
 import { useParams, useLocation, useNavigate, Link } from 'react-router-dom';
@@ -362,78 +363,13 @@ export default function EventDetail() {
     return <CourtRemote key={id} id={id!} games={subGames} user={username || ''} request={apiFetch} exit={()=>navigate(route.pathname,{replace:true})} />;
   const remoteLink = <Link className="btn btn-secondary" to="?remote=1">Court Remote</Link>;
 
-  // Fullscreen live-game view takes over completely while a game is running —
-  if (activeSubGame) {
-    return (
-      <>
-        <div style={{position:"fixed",top:12,left:12,zIndex:1001}}>{remoteLink}</div>
-        <LiveGameTimer canPosition={canRun} players={players} games={subGames} subGame={activeSubGame} eventId={id!} apiFetch={apiFetch} onEndGame={isAdmin ? () => setScoringSubGame(activeSubGame) : undefined} isAdmin={isAdmin} vision={canRun?<VisionPanel id={id!} compact apiFetch={apiFetch}/>:undefined} />
-        {scoringSubGame?.sgid === activeSubGame.sgid && (
-          <ScoreEntryModal key={activeSubGame.sgid}
-            subGame={scoringSubGame}
-            onClose={() => setScoringSubGame(null)}
-            onEnded={uncounted => { show(uncounted ? 'Game ended. Not counted in stats.' : 'Game recorded!', 'success'); load(); }}
-            apiFetch={apiFetch}
-          />
-        )}
-      </>
-    );
-  }
-
-  return (
-    <div className="fade-in">
-      {Notification}
-
-      <div style={{display:'flex', justifyContent:'space-between', alignItems:'center', marginBottom:16, flexWrap:'wrap', gap:8}}>
-      <button onClick={() => navigate('/events')} style={{ fontSize: 13, color: 'var(--gray-500)', display: 'flex', alignItems: 'center', gap: 4, background: 'none', border: 'none', cursor: 'pointer' }}>
-        <ArrowLeft size={14} /> Back to Events
-      </button>
-
-      {remoteLink}
-      </div>
-      {canRun&&!isCompleted&&<VisionPanel id={id!} apiFetch={apiFetch}/>}
-      {/* Header */}
-      <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'flex-start', marginBottom: 20, flexWrap: 'wrap', gap: 10 }}>
-        <div>
-          <div className="page-title">{location}</div>
-          <div style={{ fontSize: 14, color: 'var(--gray-500)', marginTop: 6, display: 'flex', alignItems: 'center', gap: 6 }}><Clock size={14} /> {formatTime(gameTime)}</div>
-        </div>
-        <div style={{ display: 'flex', gap: 8, flexWrap: 'wrap', justifyContent: 'flex-end', alignItems: 'center' }}>
-          {isInProgress && <SessionTimer startedAt={sessionStartedAt} />}
-          <span className={`badge ${isCompleted ? 'badge-gray' : 'badge-green'}`}>{isInProgress ? 'Live' : status}</span>
-
-          {isScheduled && !isJoined && <button className="btn btn-primary btn-sm" onClick={handleJoin}>Join</button>}
-          {isScheduled && isJoined && !isCreator && <button className="btn btn-danger btn-sm" onClick={handleLeave}>Leave</button>}
-
-          {isScheduled && canRun && (
-            <button className="btn btn-primary btn-sm" onClick={handleStartSession} disabled={players.length < 2}>
-              <Play size={13} /> Start Session
-            </button>
-          )}
-          {isScheduled && isCreator && <button className="btn btn-danger btn-sm" onClick={handleDelete} aria-label="Delete event"><Trash2 size={14} /></button>}
-
-          {isInProgress && canRun && (
-            <>
-              <button className="btn btn-secondary btn-sm" aria-haspopup="dialog" onClick={() => setShowTeamPicker(true)} disabled={players.length < 2}>
-                <Users size={16} /> Custom game
-              </button>
-              <button className="btn btn-secondary btn-sm" onClick={handleEndSession}>
-                <Square size={13} /> {confirmEnd ? 'Tap again to end' : 'End Session'}
-              </button>
-            </>
-          )}
-        </div>
-      </div>
-
-      {(isScheduled || isInProgress) && new Set(players.map(p=>p.username??p.Username).filter(Boolean)).size>=4 &&
-        <ProjectedLineup id={id!} players={players} games={played} live={isInProgress} canRun={canRun} reload={load}/>}
-
-      {/* Roster strip */}
+  const rosterControls = <>
+      {/* Roster and add player controls */}
       <div style={{ marginBottom: 20 }}>
         {players.length === 0 ? (
           <div style={{ fontSize: 13, color: 'var(--gray-500)' }}>No players yet</div>
         ) : (
-          <div style={{ display: 'flex', gap: 14, overflowX: 'auto', paddingBottom: 4 }}>
+          <div className={isCompleted?"gd-roster-history":"gd-roster-grid"}>
             {players.map((p, idx) => {
               const name = p.username ?? p.Username ?? '';
               const playerWins = completedSubGames.filter(sg => Number(sg.team1score) > Number(sg.team2score) ? sg.team1.includes(name) : sg.team2.includes(name)).length;
@@ -441,7 +377,7 @@ export default function EventDetail() {
               const isMe = name.toLowerCase() === (username ?? '').toLowerCase();
               const isHost = name.toLowerCase() === (hostName ?? '').toLowerCase();
               return (
-                <div key={idx} style={{ textAlign: 'center', flexShrink: 0, width: 68 }}>
+                <div key={idx} className={isCompleted?"gd-roster-old":"gd-player"}>
                   <div style={{
                     width: 44, height: 44, borderRadius: '50%', margin: '0 auto', position: 'relative',
                     background: 'var(--green-light)', color: 'var(--green-dark)',
@@ -451,10 +387,10 @@ export default function EventDetail() {
                     {name[0]?.toUpperCase()}
                     {isHost && <div style={{ position: 'absolute', top: -2, right: -2, width: 13, height: 13, borderRadius: '50%', background: 'var(--yellow)', border: '2px solid var(--gray-100)' }} />}
                   </div>
-                  <div style={{ fontSize: 11, color: 'var(--charcoal)', marginTop: 5, whiteSpace: 'nowrap', overflow: 'hidden', textOverflow: 'ellipsis', fontWeight: 600 }}>{name}</div>
+                  <div className="gd-player-name">{name}</div>
                   {canRun && !isCompleted && (
                     <button onClick={() => handleRemovePlayer(name)} aria-label={`Remove ${name} from this event`}
-                      style={{ fontSize: 11, minHeight: 28, padding: '0 6px', marginTop: 2, color: 'var(--danger)', background: 'none', border: 'none', cursor: 'pointer', fontWeight: 600 }}>
+                      className="gd-remove">
                       {confirmRemove === name ? 'Tap again' : 'Remove'}
                     </button>
                   )}
@@ -480,6 +416,78 @@ export default function EventDetail() {
           <button className="btn btn-primary btn-sm" style={{ minHeight: 44 }} disabled={!addName} onClick={handleAddPlayer}>Add</button>
         </div>
       )}
+
+    </>;
+
+  // Fullscreen live-game view takes over completely while a game is running —
+  if (activeSubGame) {
+    return (
+      <>
+        <div style={{position:"fixed",top:12,left:12,zIndex:1001}}>{remoteLink}</div>
+        <LiveGameTimer canPosition={canRun} players={players} games={subGames} subGame={activeSubGame} eventId={id!} apiFetch={apiFetch} onEndGame={isAdmin ? () => setScoringSubGame(activeSubGame) : undefined} isAdmin={isAdmin} vision={canRun?<VisionPanel id={id!} compact apiFetch={apiFetch}/>:undefined} />
+        {scoringSubGame?.sgid === activeSubGame.sgid && (
+          <ScoreEntryModal key={activeSubGame.sgid}
+            subGame={scoringSubGame}
+            onClose={() => setScoringSubGame(null)}
+            onEnded={uncounted => { show(uncounted ? 'Game ended. Not counted in stats.' : 'Game recorded!', 'success'); load(); }}
+            apiFetch={apiFetch}
+          />
+        )}
+      </>
+    );
+  }
+
+  return (
+    <div className={isCompleted?"fade-in":"fade-in gd-page"}>
+      {Notification}
+
+      <div style={{display:'flex', justifyContent:'space-between', alignItems:'center', marginBottom:16, flexWrap:'wrap', gap:8}}>
+      <button onClick={() => navigate('/events')} style={{ fontSize: 13, color: 'var(--gray-500)', display: 'flex', alignItems: 'center', gap: 4, background: 'none', border: 'none', cursor: 'pointer' }}>
+        <ArrowLeft size={14} /> Back to Events
+      </button>
+
+      {remoteLink}
+      </div>
+      {/* Header */}
+      <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'flex-start', marginBottom: 20, flexWrap: 'wrap', gap: 10 }}>
+        <div>
+          <div className="page-title">{location}</div>
+          <div style={{ fontSize: 14, color: 'var(--gray-500)', marginTop: 6, display: 'flex', alignItems: 'center', gap: 6 }}><Clock size={14} /> {formatTime(gameTime)}</div>
+        </div>
+        <div style={{ display: 'flex', gap: 8, flexWrap: 'wrap', justifyContent: 'flex-end', alignItems: 'center' }}>
+          {isInProgress && <SessionTimer startedAt={sessionStartedAt} />}
+          <span className={`badge ${isCompleted ? 'badge-gray' : 'badge-green'}`}>{isInProgress ? 'Live' : status}</span>
+
+          {isScheduled && !isJoined && <button className="btn btn-primary btn-sm" onClick={handleJoin}>Join</button>}
+          {isScheduled && isJoined && !isCreator && <button className="btn btn-danger btn-sm" onClick={handleLeave}>Leave</button>}
+
+          {isScheduled && isCreator && <button className="btn btn-danger btn-sm" onClick={handleDelete} aria-label="Delete event"><Trash2 size={14} /></button>}
+        </div>
+      </div>
+
+      {isInProgress && new Set(players.map(p=>p.username??p.Username).filter(Boolean)).size>=4 &&
+        <ProjectedLineup id={id!} players={players} games={played} live={isInProgress} canRun={canRun} reload={load}/>}
+
+      {isInProgress && new Set(players.map(p=>p.username??p.Username).filter(Boolean)).size<4 && <div className="card gd-start-day"><h2>Session is live</h2><p>Four players are needed for suggested doubles. Add players or start a custom game.</p></div>}
+      {isScheduled ? (
+        <section className="card gd-start-day">
+          <div className="gd-eyebrow">Before you play</div>
+          <h1>Who's playing today?</h1>
+          <p className="gd-muted">{players.length} registered · Add or remove players before starting.</p>
+          {rosterControls}
+          {canRun && <button className="btn gd-primary" onClick={handleStartSession} disabled={players.length < 2}><Play size={22}/> Start session</button>}
+        </section>
+      ) : isInProgress ? (
+        <div className="gd-utilities">
+          <details className="gd-disclosure"><summary><Users size={18}/> Manage players · {players.length}</summary>{rosterControls}</details>
+          {canRun && <button className="btn btn-secondary gd-utility" aria-haspopup="dialog" onClick={() => setShowTeamPicker(true)} disabled={players.length < 2}><Users size={18}/> Start custom game</button>}
+          {canRun && <button className="btn btn-secondary gd-utility gd-end" onClick={handleEndSession}><Square size={16}/> {confirmEnd ? 'Tap again to end session' : 'End session'}</button>}
+        </div>
+      ) : rosterControls}
+
+      {isScheduled && new Set(players.map(p=>p.username??p.Username).filter(Boolean)).size>=4 &&
+        <details className="gd-disclosure"><summary>Preview projected lineup</summary><ProjectedLineup id={id!} players={players} games={played} live={false} canRun={canRun} reload={load}/></details>}
+      {canRun&&!isCompleted&&<details className="gd-disclosure gd-camera"><summary>Camera setup · optional</summary><VisionPanel id={id!} apiFetch={apiFetch}/></details>}
 
       {/* Stats bar */}
       {(isInProgress || isCompleted) && (
@@ -518,26 +526,6 @@ export default function EventDetail() {
       )}
 
       <div style={{ display: 'flex', flexDirection: 'column', gap: 16 }}>
-
-        {/* Start-session prompt */}
-        {isScheduled && canRun && players.length >= 2 && (
-          <div className="card" style={{ padding: '28px 24px', textAlign: 'center', borderStyle: 'dashed' }}>
-            <div style={{ fontSize: 32, marginBottom: 8 }}>🏓</div>
-            <div style={{ fontWeight: 600, marginBottom: 4 }}>Ready to play!</div>
-            <div style={{ fontSize: 13, color: 'var(--gray-500)', marginBottom: 16 }}>{players.length} players have joined. Start the session when everyone's ready.</div>
-            <button className="btn btn-primary" onClick={handleStartSession}>Start Session</button>
-          </div>
-        )}
-
-        {/* Start-game prompt (session running, no games yet) */}
-        {isInProgress && canRun && players.length < 4 && played.length === 0 && (
-          <div className="card" style={{ padding: '28px 24px', textAlign: 'center', borderStyle: 'dashed' }}>
-            <div style={{ fontSize: 32, marginBottom: 8 }}>🏓</div>
-            <div style={{ fontWeight: 600, marginBottom: 4 }}>Session is live</div>
-            <div style={{ fontSize: 13, color: 'var(--gray-500)', marginBottom: 16 }}>Choose the players and sides for a custom game.</div>
-            <button className="btn btn-primary" onClick={() => setShowTeamPicker(true)}>Set up custom game</button>
-          </div>
-        )}
 
         {isCompleted && isAdmin && <MissedGame key={id} id={id!} players={players} games={played} onSaved={()=>{show('Game added to this event.', 'success');load()}}/>}
         {/* Completed games list */}

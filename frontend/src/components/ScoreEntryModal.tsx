@@ -72,7 +72,7 @@ export default function ScoreEntryModal({ subGame, onClose, onEnded, apiFetch, t
 
   return (
     <div className="modal-backdrop" onClick={onClose}>
-      <div className="modal" role="dialog" aria-modal="true" aria-labelledby="score-title" style={{ maxWidth: 540, maxHeight: '92dvh', overflowY: 'auto' }} onClick={e => e.stopPropagation()}>
+      <div className={test||correcting?"modal":"modal gd-score-modal"} role="dialog" aria-modal="true" aria-labelledby="score-title" style={{ maxWidth: 540, maxHeight: '92dvh', overflowY: 'auto' }} onClick={e => e.stopPropagation()}>
         <div className="modal-title" id="score-title">{test ? 'Enter scores' : correcting ? 'Edit players & score' : 'Enter Final Score'}</div>
         <form onSubmit={handleSubmit}>
           {test ? <p style={{marginBottom:12}}>Test only. Enter both scores or leave both blank.</p> : <div style={{marginBottom:12}}>

@@ -58,6 +58,8 @@ function Gameday({home=false}:{home?:boolean}) {
     .sort((a,b) => +a.time - +b.time);
   const live = events.filter(g => g.status==='in_progress');
   if (live.length===1) return <Navigate replace to={'/events/'+live[0].id}/>;
+  const scheduled = events.filter(g => g.status==='scheduled');
+  if (!home && !live.length && scheduled.length===1) return <Navigate replace to={'/events/'+scheduled[0].id}/>;
   if (home && !live.length) return <Navigate replace to="/events"/>;
   return <div style={{maxWidth:640,margin:'0 auto'}}>
     <h1 className="page-title">Gameday</h1>

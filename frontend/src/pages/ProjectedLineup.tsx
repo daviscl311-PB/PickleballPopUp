@@ -45,6 +45,17 @@ export default function ProjectedLineup({players,games,id,live,canRun,reload}:{
   function card(row:typeof rows[number],i:number){
     const key=JSON.stringify([games.length,i,row])
     const override=confirm===key
+    if(live&&i===0)return <article key={key} className="gd-ready" aria-label="Suggested matchup">
+      <div className="gd-eyebrow">Ready to play · Game {games.length+1}</div>
+      <div className="gd-match">
+        <div className="gd-team gd-serving"><div>Serving side {data&&<span>· {row.win}%</span>}</div>{row.team1.map(n=><strong key={n}>{n}</strong>)}</div>
+        <span className="gd-versus">VS</span>
+        <div className="gd-team gd-receiving"><div>Receiving side {data&&<span>· {100-row.win}%</span>}</div>{row.team2.map(n=><strong key={n}>{n}</strong>)}</div>
+      </div>
+      <div className="gd-rest"><b>Resting this game</b> · {row.rest.join(', ')||'Nobody'}</div>
+      {data&&row.limited&&<small>Projected odds · limited history</small>}
+      {canRun&&<button type="button" className="btn gd-primary" disabled={busy||(!data&&!error)} onClick={()=>start(row)}>{busy?'Starting…':'Start suggested game'}</button>}
+    </article>
     return <article key={key} style={{background:i?'var(--white)':'var(--green-light)',border:'1px solid var(--line)',borderRadius:12,padding:14,marginTop:10,overflowWrap:'anywhere'}}>
       <div style={{display:'flex',alignItems:'center',justifyContent:'space-between',gap:10,flexWrap:'wrap'}}>
         <div style={{flex:'1 1 180px'}}>
@@ -60,8 +71,8 @@ export default function ProjectedLineup({players,games,id,live,canRun,reload}:{
       {override&&<div style={{marginTop:10}}>Starting this matchup early may interrupt the rotation. The lineup will adjust after you save the score. <button className="btn btn-secondary btn-sm" onClick={()=>setConfirm('')}>Cancel</button></div>}
     </article>
   }
-  return <section className="card" style={{padding:16,marginBottom:16}}>
-    <div style={{display:'flex',justifyContent:'space-between',alignItems:'center',gap:10,flexWrap:'wrap'}}>
+  return <section className={live?"gd-lineup":"card"} style={live?{marginBottom:16}:{padding:16,marginBottom:16}}>
+    <div className={live?"gd-lineup-tools":undefined} style={{display:'flex',justifyContent:'space-between',alignItems:'center',gap:10,flexWrap:'wrap'}}>
       <h2 style={{fontSize:21}}>{live ? "Next game" : "Projected lineup"}</h2>
       {canRun&&!edit&&<button className="btn btn-secondary" disabled={busy} style={{minHeight:44}} onClick={()=>{setWarning('');setConfirm('');setEdit({roster:namesOf(players),previous:away,out:away})}}>Reset lineup</button>}
     </div>
@@ -82,8 +93,9 @@ export default function ProjectedLineup({players,games,id,live,canRun,reload}:{
     {!live&&<p style={{fontSize:14}}>Start the session to launch a matchup.</p>}
     {error&&<p>Using rotation only. <button className="btn btn-secondary btn-sm" onClick={refetch}>Retry ratings</button></p>}
     {!data&&!error?<p>Balancing teams…</p>:<>
-      {card(rows[0],0)}
-      <details><summary style={{paddingTop:14,cursor:'pointer',fontWeight:700}}>Next 5 matchups</summary>
+      {rows[0]&&card(rows[0],0)}
+      {live&&rows[1]&&<article className="gd-ondeck" aria-label="Upcoming matchup"><div className="gd-eyebrow">On deck · Game {games.length+2}</div><div className="gd-next-match"><strong>{rows[1].team1.join(' & ')}</strong><span>vs</span><strong>{rows[1].team2.join(' & ')}</strong></div><div>Resting next · {rows[1].rest.join(', ')||'Nobody'}</div></article>}
+      <details><summary style={{paddingTop:14,cursor:'pointer',fontWeight:700}}>{live?"More projected matchups":"Next 5 matchups"}</summary>
       {rows.slice(1).map((r,i)=>card(r,i+1))}</details>
     </>}
     <p style={{fontSize:14,marginTop:6}}>{names.length===6?'Play two, sit one. Follow the order to keep the rotation.':names.length===4?'All four play each game.':'Longest wait first, then rotate starts and breaks.'} {data?'Teams balance skill and favor new partners and opponents.':' '}</p>
