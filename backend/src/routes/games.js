@@ -888,6 +888,34 @@ router.post("/:id/startgame", hostOrAdmin, async (req, res) => {
   return saveLineup(req,res,'start');
 });
 
+// Back out only an untouched setup. The guarded DELETE serializes with the
+// row lock taken by /opening and score entry. A stale tap cannot undo play.
+router.post("/:id/subgame/:sgid/back-out", hostOrAdmin, async (req, res) => {
+  const { id, sgid } = req.params;
+  if (![id, sgid].every(v => /^\d+$/.test(v) && visionId(v)))
+    return res.status(400).json({ error: "Invalid event or game." });
+  try {
+    await Promise.all([prepareMarkers(), prepareVision()]);
+    const { rows } = await db.query(`
+      DELETE FROM SubGames AS draft
+      WHERE draft.gid=$1 AND draft.sgid=$2 AND draft.status='in_progress'
+        AND draft.opening IS NULL AND draft.startedat IS NULL AND draft.endedat IS NULL
+        AND draft.team1score IS NULL AND draft.team2score IS NULL
+        AND EXISTS (SELECT 1 FROM Games WHERE gid=$1 AND status='in_progress')
+        AND NOT EXISTS (SELECT 1 FROM SubGamePlayers WHERE sgid=$2 AND iswinner IS NOT NULL)
+        AND NOT EXISTS (SELECT 1 FROM CourtMarkers WHERE sgid=$2)
+        AND NOT EXISTS (SELECT 1 FROM BarnVisionClips WHERE sgid=$2)
+      RETURNING draft.sgid`, [id, sgid]);
+    if (!rows.length)
+      return res.status(409).json({ error: "Game changed or already started. Check the court before trying again." });
+    // The draft's four seats cascade. The roster and rotation plan are unchanged.
+    res.json({ success: true, sgid: rows[0].sgid });
+  } catch (e) {
+    console.error("Back out failed", e.message);
+    res.status(500).json({ error: "Could not back out. Refresh the court and try again." });
+  }
+});
+
 // A separate endpoint prevents an older server from accidentally counting this game.
 router.post("/subgame/:sgid/uncounted", requireAdmin, (req, res) => saveLineup(req, res, 'uncounted'));
 
