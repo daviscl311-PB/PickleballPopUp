@@ -28,8 +28,8 @@ interface LiveGameTimerProps {
   vision?: ReactNode;
 }
 
-type MapProps = Pick<LiveGameTimerProps,'subGame'|'eventId'|'apiFetch'|'canPosition'> & {onConfirmed:(time:string)=>void};
-function OpeningCourt({subGame:g,eventId,apiFetch,canPosition,onConfirmed}:MapProps) {
+type MapProps = Pick<LiveGameTimerProps,'subGame'|'eventId'|'apiFetch'|'canPosition'> & {onConfirmed:(time:string)=>void,record?:boolean,onSaved?:(map:NonNullable<SubGame["opening"]>)=>void};
+export function OpeningCourt({subGame:g,eventId,apiFetch,canPosition,onConfirmed,record,onSaved}:MapProps) {
   type MapData = NonNullable<SubGame['opening']>;
   // The camera normally sits behind the serving team. A flip applies only to this game.
   const initial:MapData = {nearTeam:1,near:[g.team1[1]??null,g.team1[0]],far:[g.team2[0],g.team2[1]??null],version:0};
@@ -46,7 +46,7 @@ function OpeningCourt({subGame:g,eventId,apiFetch,canPosition,onConfirmed}:MapPr
     setBusy(true);setError('');
     try {
       const result = await apiFetch<MapData>('/api/games/'+eventId+'/subgame/'+g.sgid+'/opening',{method:'PUT',body:JSON.stringify(map)});
-      setLocal(result);edit(undefined);if(!saved && result.confirmedAt)onConfirmed(result.confirmedAt);
+      setLocal(result);edit(undefined);onSaved?.(result);if(!saved && result.confirmedAt)onConfirmed(result.confirmedAt);
     } catch(e) { setError(e instanceof Error?e.message:'Could not save positions.'); }
     finally { setBusy(false); }
   }
@@ -65,12 +65,30 @@ function OpeningCourt({subGame:g,eventId,apiFetch,canPosition,onConfirmed}:MapPr
     </div>;
   }
   return <div className="opening">
+    <style>{`
+        :is(#liveCourt,#court) .opening {margin:7px auto;max-width:780px;font-size:clamp(14px,1.7vw,19px);line-height:1.25}
+        :is(#liveCourt,#court) .lines {border:2px solid white;background:#1d5443;border-radius:4px;overflow:hidden}
+        :is(#liveCourt,#court) .opening b,:is(#liveCourt,#court) .opening .camera {display:block;letter-spacing:.06em;text-transform:uppercase;font-size:clamp(11px,1.55vw,17px);padding:5px}
+        :is(#liveCourt,#court) .servers {color:#d4ff9b}
+        :is(#liveCourt,#court) .receivers {color:#a9edff;background:#164957}
+        :is(#liveCourt,#court) .boxes {display:grid;grid-template-columns:1fr 1fr}
+        :is(#liveCourt,#court) .opening button {background:#ffffff18;color:white;font-weight:700;padding:7px 12px;min-height:44px;border-radius:6px;margin:5px 3px 0;font-size:inherit}
+        :is(#liveCourt,#court) .boxes button {background:none;margin:0;font-size:clamp(23px,min(5.6vw,5.4vh),55px);line-height:1.05;padding:2px 5px 8px;overflow-wrap:anywhere;border-radius:0}
+        :is(#liveCourt,#court) .boxes button+button {border-left:2px solid white}
+        :is(#liveCourt,#court) .boxes button:disabled {cursor:default;opacity:1;color:white;-webkit-text-fill-color:white}
+        :is(#liveCourt,#court) .boxes .first-server {background:#ffda681f;box-shadow:inset 0 0 0 3px #ffda68;padding:6px}
+        :is(#liveCourt,#court) .first-server span {display:block;width:fit-content;margin:3px auto 0;padding:2px 9px;border-radius:12px;background:#ffda68;color:#14271d;-webkit-text-fill-color:#14271d;font:800 clamp(11px,1.3vw,16px)/1.15 var(--font-body);letter-spacing:.06em;text-transform:uppercase}
+        :is(#liveCourt,#court) .boxes button:enabled:active {background:#ffffff30}
+        :is(#liveCourt,#court) .opening .save {background:#bef36d;color:#112d25}
+        :is(#liveCourt,#court) .net {background:#11282d;border-block:2px solid white;font:bold 11px/18px system-ui;letter-spacing:.25em;color:#dfebeb}
+        :is(#liveCourt,#court) .opening p {color:#ffda90}
+    `}</style>
     <div className="lines">{end('far')}<div className="net">NET</div>{end('near')}</div>
     <div className="camera">◀ Left　 ·　 Camera view　 ·　 Right ▶</div>
     {editing?<div>
       <p>{saved?'Editing':'Suggested'} starting spots · Tap a box to swap spots.</p>
       <button disabled={busy} onClick={()=>change({...map,nearTeam:3-map.nearTeam,near:[...map.far].reverse(),far:[...map.near].reverse()})}>Flip camera</button>
-      <button disabled={busy} className="save" onClick={confirm}>{busy?'Saving…':saved?'Save corrected positions':'Confirm positions & start'}</button>
+      <button disabled={busy} className="save" onClick={confirm}>{busy?'Saving…':saved?'Save corrected positions':record?'Confirm positions & record':'Confirm positions & start'}</button>
       {saved&&<button disabled={busy} onClick={()=>{edit(undefined);setError('')}}>Cancel</button>}
     </div>:<div>
       <span role="status">{saved?'✓ Starting positions saved':'Suggested starting spots'}</span>
@@ -197,22 +215,6 @@ export default function LiveGameTimer({ players, games, subGame, eventId, apiFet
         #liveCourt .timer {font:800 clamp(56px,min(20vw,13vh),180px)/1 var(--font-display);font-variant-numeric:tabular-nums}
         #liveCourt .current {background:#153e33;border:2px solid #bef36d;border-radius:17px;padding:clamp(8px,1.4vh,20px) 2vw}
         #liveCourt h1 {display:inline-block;background:#bef36d;color:#102c22;font-size:clamp(16px,2.2vw,28px);padding:5px 16px;border-radius:6px;letter-spacing:.045em;line-height:1.35;text-transform:uppercase}
-        #liveCourt .opening {margin:7px auto;max-width:780px;font-size:clamp(14px,1.7vw,19px);line-height:1.25}
-        #liveCourt .lines {border:2px solid white;background:#1d5443;border-radius:4px;overflow:hidden}
-        #liveCourt .opening b,#liveCourt .opening .camera {display:block;letter-spacing:.06em;text-transform:uppercase;font-size:clamp(11px,1.55vw,17px);padding:5px}
-        #liveCourt .servers {color:#d4ff9b}
-        #liveCourt .receivers {color:#a9edff;background:#164957}
-        #liveCourt .boxes {display:grid;grid-template-columns:1fr 1fr}
-        #liveCourt .opening button {background:#ffffff18;color:white;font-weight:700;padding:7px 12px;min-height:44px;border-radius:6px;margin:5px 3px 0;font-size:inherit}
-        #liveCourt .boxes button {background:none;margin:0;font-size:clamp(23px,min(5.6vw,5.4vh),55px);line-height:1.05;padding:2px 5px 8px;overflow-wrap:anywhere;border-radius:0}
-        #liveCourt .boxes button+button {border-left:2px solid white}
-        #liveCourt .boxes button:disabled {cursor:default;opacity:1;color:white;-webkit-text-fill-color:white}
-        #liveCourt .boxes .first-server {background:#ffda681f;box-shadow:inset 0 0 0 3px #ffda68;padding:6px}
-        #liveCourt .first-server span {display:block;width:fit-content;margin:3px auto 0;padding:2px 9px;border-radius:12px;background:#ffda68;color:#14271d;-webkit-text-fill-color:#14271d;font:800 clamp(11px,1.3vw,16px)/1.15 var(--font-body);letter-spacing:.06em;text-transform:uppercase}
-        #liveCourt .boxes button:enabled:active {background:#ffffff30}
-        #liveCourt .opening .save {background:#bef36d;color:#112d25}
-        #liveCourt .net {background:#11282d;border-block:2px solid white;font:bold 11px/18px system-ui;letter-spacing:.25em;color:#dfebeb}
-        #liveCourt .opening p {color:#ffda90}
         #liveCourt .bench {font-size:clamp(16px,2vw,25px);line-height:1.3;overflow-wrap:anywhere}
         #liveCourt .bench b {color:#c6dad3}
         #liveCourt .upcoming {border-top:1px solid #ffffff38;color:#bbc4ca;font-size:clamp(14px,1.85vw,22px);line-height:1.5;padding-top:clamp(8px,1.6vh,20px);overflow-wrap:anywhere}
@@ -250,9 +252,9 @@ export default function LiveGameTimer({ players, games, subGame, eventId, apiFet
       <section className="current" aria-label="Current game">
         <h1>{gameStart?'Now playing':'Confirm positions'}{lineup && ' · Game ' + lineup.number}</h1>
         <div className="timer" role="timer" style={{color:overThreshold ? '#ff8d80' : 'white'}}>{formatElapsed(elapsedMs)}</div>
-        {!gameStart&&<b style={{color:"#ffda90"}}>Confirm starting positions to start the game clock</b>}
+        {!gameStart&&<b style={{color:"#ffda90"}}>{vision?'Confirm positions once to start the clock and all ready cameras.':'Confirm starting positions to start the game clock'}</b>}
         {gameStart&&<div className="match-sides"><div className="match-side"><small>Serving side</small>{subGame.team1.map(n=><strong key={n}>{n}</strong>)}</div><b>VS</b><div className="match-side receive"><small>Receiving side</small>{subGame.team2.map(n=><strong key={n}>{n}</strong>)}</div></div>}
-        <details className="position-details" open={!gameStart}><summary>{gameStart?'Starting positions · edit or review':'Court positions · tap to swap'}</summary><OpeningCourt key={subGame.sgid} subGame={subGame} eventId={eventId} apiFetch={apiFetch} canPosition={canPosition} onConfirmed={time=>setConfirmed({sgid:subGame.sgid,time})}/></details>
+        <details className="position-details" open={!gameStart}><summary>{gameStart?'Starting positions · edit or review':'Court positions · tap to swap'}</summary><OpeningCourt record={!!vision} key={subGame.sgid} subGame={subGame} eventId={eventId} apiFetch={apiFetch} canPosition={canPosition} onConfirmed={time=>setConfirmed({sgid:subGame.sgid,time})}/></details>
         {lineup && <div className="bench"><b>Resting now · </b>{lineup.rest.join(', ') || 'Nobody'}</div>}
       </section>
       <div className="actions">
