@@ -25,22 +25,40 @@ interface LiveGameTimerProps {
   onEndGame?: () => void; // only site admins record scores; without it players see a waiting note
   isAdmin?: boolean;
   canPosition?: boolean;
+  onBackedOut?: (sgid: number) => void;
   vision?: ReactNode;
 }
 
-type MapProps = Pick<LiveGameTimerProps,'subGame'|'eventId'|'apiFetch'|'canPosition'> & {onConfirmed:(time:string)=>void,record?:boolean,onSaved?:(map:NonNullable<SubGame["opening"]>)=>void};
-export function OpeningCourt({subGame:g,eventId,apiFetch,canPosition,onConfirmed,record,onSaved}:MapProps) {
+type MapProps = Pick<LiveGameTimerProps,'subGame'|'eventId'|'apiFetch'|'canPosition'|'onBackedOut'> & {onConfirmed:(time:string)=>void,record?:boolean,onSaved?:(map:NonNullable<SubGame["opening"]>)=>void};
+export function OpeningCourt({subGame:g,eventId,apiFetch,canPosition,onConfirmed,record,onSaved,onBackedOut}:MapProps) {
   type MapData = NonNullable<SubGame['opening']>;
   // The camera normally sits behind the serving team. A flip applies only to this game.
   const initial:MapData = {nearTeam:1,near:[g.team1[1]??null,g.team1[0]],far:[g.team2[0],g.team2[1]??null],version:0};
   const [local,setLocal] = useState<MapData>();
   const [draft,edit] = useState<MapData>();
   const [busy,setBusy] = useState(false);
+  const [askBack,setAskBack] = useState(false);
   const [error,setError] = useState('');
   const saved = local && local.version>(g.opening?.version??0) ? local : g.opening;
   const stale = draft && saved && saved.version>draft.version;
   const map = !stale && draft || saved || initial;
   const editing = canPosition && (!saved || (!!draft && !stale));
+  const canBackOut = !!onBackedOut && editing && !saved && g.status==='in_progress'
+    && !g.startedat && !g.endedat && g.team1score==null && g.team2score==null;
+  const asking = canBackOut && askBack;
+  async function backOut() {
+    if (!asking || busy) return;
+    setBusy(true); setError('');
+    try {
+      const result = await apiFetch<{success:boolean,sgid:number}>(
+        '/api/games/'+eventId+'/subgame/'+g.sgid+'/back-out', {method:'POST'});
+      if (!result.success || result.sgid!==g.sgid) throw Error('Refresh to check this game.');
+      onBackedOut?.(g.sgid);
+    } catch(e) {
+      setError(e instanceof Error ? e.message : 'Could not back out. Check the court.');
+      setAskBack(false);
+    } finally { setBusy(false); }
+  }
   function change(next:MapData) { setError(''); edit(next); }
   async function confirm() {
     setBusy(true);setError('');
@@ -56,7 +74,7 @@ export function OpeningCourt({subGame:g,eventId,apiFetch,canPosition,onConfirmed
       <b>{key==='near'?'Near':'Far'} · {serving?'Serving first':'Receiving first'}</b>
       <div className="boxes">{map[key].map((name,i)=>{
         const first = serving && !!name && (g.team1.length===1 || i===(key==='near'?1:0));
-        return <button key={i} disabled={!editing||busy} className={first?'first-server':undefined}
+        return <button key={i} disabled={!editing||busy||asking} className={first?'first-server':undefined}
           aria-label={key+' '+(i?'right':'left')+' · '+(name||'Empty')+(first?' · First server':'')}
           onClick={()=>change({...map,[key]:[...map[key]].reverse()})}>
           {name||'—'}{first&&<span>First server</span>}
@@ -85,10 +103,17 @@ export function OpeningCourt({subGame:g,eventId,apiFetch,canPosition,onConfirmed
     `}</style>
     <div className="lines">{end('far')}<div className="net">NET</div>{end('near')}</div>
     <div className="camera">◀ Left　 ·　 Camera view　 ·　 Right ▶</div>
-    {editing?<div>
+    {asking?<div role="group" aria-label="Back out of this game">
+      <p>Back out of this game? The lineup stays in place. No score or rest is counted.</p>
+      <button type="button" disabled={busy} onClick={()=>setAskBack(false)}>Keep setup</button>
+      <button type="button" disabled={busy} onClick={backOut} style={{background:'#ffcf83',color:'#102426'}}>
+        {busy?'Backing out…':'Yes, back out'}
+      </button>
+    </div>:editing?<div>
       <p>{saved?'Editing':'Suggested'} starting spots · Tap a box to swap spots.</p>
       <button disabled={busy} onClick={()=>change({...map,nearTeam:3-map.nearTeam,near:[...map.far].reverse(),far:[...map.near].reverse()})}>Flip camera</button>
       <button disabled={busy} className="save" onClick={confirm}>{busy?'Saving…':saved?'Save corrected positions':record?'Confirm positions & record':'Confirm positions & start'}</button>
+      {canBackOut&&<div><button type="button" disabled={busy} onClick={()=>{setError('');setAskBack(true)}}>← Back out of game</button></div>}
       {saved&&<button disabled={busy} onClick={()=>{edit(undefined);setError('')}}>Cancel</button>}
     </div>:<div>
       <span role="status">{saved?'✓ Starting positions saved':'Suggested starting spots'}</span>
@@ -98,7 +123,7 @@ export function OpeningCourt({subGame:g,eventId,apiFetch,canPosition,onConfirmed
   </div>;
 }
 
-export default function LiveGameTimer({ players, games, subGame, eventId, apiFetch, onEndGame, isAdmin, canPosition = isAdmin, vision }: LiveGameTimerProps) {
+export default function LiveGameTimer({ players, games, subGame, eventId, apiFetch, onEndGame, isAdmin, canPosition = isAdmin, onBackedOut, vision }: LiveGameTimerProps) {
   const [elapsedMs, setElapsedMs] = useState(0);
   const [courtDisplay,setCourtDisplay]=useState(true);
   const fullScreen=canPosition && courtDisplay;
@@ -254,7 +279,7 @@ export default function LiveGameTimer({ players, games, subGame, eventId, apiFet
         <div className="timer" role="timer" style={{color:overThreshold ? '#ff8d80' : 'white'}}>{formatElapsed(elapsedMs)}</div>
         {!gameStart&&<b style={{color:"#ffda90"}}>{vision?'Confirm positions once to start the clock and all ready cameras.':'Confirm starting positions to start the game clock'}</b>}
         {gameStart&&<div className="match-sides"><div className="match-side"><small>Serving side</small>{subGame.team1.map(n=><strong key={n}>{n}</strong>)}</div><b>VS</b><div className="match-side receive"><small>Receiving side</small>{subGame.team2.map(n=><strong key={n}>{n}</strong>)}</div></div>}
-        <details className="position-details" open={!gameStart}><summary>{gameStart?'Starting positions · edit or review':'Court positions · tap to swap'}</summary><OpeningCourt record={!!vision} key={subGame.sgid} subGame={subGame} eventId={eventId} apiFetch={apiFetch} canPosition={canPosition} onConfirmed={time=>setConfirmed({sgid:subGame.sgid,time})}/></details>
+        <details className="position-details" open={!gameStart}><summary>{gameStart?'Starting positions · edit or review':'Court positions · tap to swap'}</summary><OpeningCourt onBackedOut={onBackedOut} record={!!vision} key={subGame.sgid} subGame={subGame} eventId={eventId} apiFetch={apiFetch} canPosition={canPosition} onConfirmed={time=>setConfirmed({sgid:subGame.sgid,time})}/></details>
         {lineup && <div className="bench"><b>Resting now · </b>{lineup.rest.join(', ') || 'Nobody'}</div>}
       </section>
       <div className="actions">
