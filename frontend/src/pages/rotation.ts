@@ -76,7 +76,8 @@ export function project(names:string[],played:Match[],history:Game[],eventId:num
           longest:Math.max(3,...streaks),extended:streaks.filter(x=>x>3).length}
       }
     })
-    const allowed=deferred&&games.length===deferred.after?choices.filter(c=>matchupKey(c)!==matchupKey(deferred)):choices
+    const delayedKey=deferred&&games.length===deferred.after?matchupKey(deferred):null
+    const allowed=delayedKey?choices.filter(c=>matchupKey(c)!==delayedKey):choices
     return (allowed.length?allowed:choices).sort(compareMatches)[0]
   }
   // Avoid a fourth consecutive start on one side whenever the rest queue allows.
