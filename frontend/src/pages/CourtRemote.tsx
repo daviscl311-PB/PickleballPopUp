@@ -268,7 +268,7 @@ export function TestCourt(){
   const [offline,setOffline]=useState(false)
   const [busy,setBusy]=useState(false)
   const [copied,setCopied]=useState(false)
-  const {data}=useApi<{games:PastGame[]}>(isAdmin&&!remote?'/api/games/analytics':'')
+  const {data}=useApi<{games:PastGame[]}>(isAdmin&&!remote?'/api/games/analytics?lineupFor=practice':'')
   const accept=(r:TestRoom)=>setRoom(old=>!old||r.rev>old.rev||r.rev===old.rev&&r.count>old.count?r:old)
   useEffect(()=>{
     if(!isAdmin)return

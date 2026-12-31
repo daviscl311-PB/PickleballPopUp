@@ -1,6 +1,6 @@
 import { useMemo, useState, useEffect, useRef, type ReactNode } from 'react';
 import { Link } from 'react-router-dom';
-import { project } from '../pages/rotation';
+import { project, rotationPlan } from '../pages/rotation';
 import type { Game } from '../pages/analytics';
 import { useApi } from '../hooks/useApi';
 import { wasPlayed, type Player, type SubGame } from '../types';
@@ -175,14 +175,14 @@ export default function LiveGameTimer({ players, games, subGame, eventId, apiFet
     if (gameStart && overThreshold && elapsedMs < thresholdMs + 5000) void playScream();
   }, [overThreshold]);
 
-  const {data, error} = useApi<{games: Game[]}>('/api/games/analytics');
+  const {data, error} = useApi<{games: Game[]}>('/api/games/analytics?lineupFor='+encodeURIComponent(eventId.startsWith('test-')?'practice':eventId));
   const lineup = useMemo(() => {
     if (!players || !games) return null;
     const names = [...new Set(players.filter(p => !(p as Player & {away?: boolean}).away)
       .map(p => p.username ?? p.Username ?? '').filter(Boolean))].sort();
     const played = games.filter(wasPlayed);
     const rest = names.filter(n => !subGame.team1.includes(n) && !subGame.team2.includes(n));
-    const next = data ? project(names, [...played, subGame], data.games, Number(eventId))[0] : null;
+    const next = data ? project(names, [...played, subGame], data.games, Number(eventId),6,rotationPlan(players))[0] : null;
     return {rest, next, number: played.length + 1, count: names.length};
   }, [players, games, subGame, data, eventId]);
 

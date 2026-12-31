@@ -1,7 +1,16 @@
 import {chance,rate,type Game} from './analytics.ts'
 export type Match={team1:string[];team2:string[]}
+export type RotationMode='balanced'|'variety'
+export type Deferral=Match & {after:number;rest?:string}
+export type RotationPlan={mode?:RotationMode;deferred?:Deferral|null}
+const matchupKey=(g:Match)=>JSON.stringify([g.team1.slice().sort(),g.team2.slice().sort()].sort((a,b)=>JSON.stringify(a).localeCompare(JSON.stringify(b))))
+export const rotationPlan=(players:unknown[]):RotationPlan=>(players[0] as {rotation_plan?:RotationPlan}|undefined)?.rotation_plan??{}
+export function pendingDeferral(names:string[],played:Match[],plan:RotationPlan){
+  const d=plan.deferred
+  return d&&d.after<=played.length&&seats(d).every(n=>names.includes(n))&&!played.slice(d.after).some(g=>matchupKey(g)===matchupKey(d))?d:null
+}
 const seats=(g:Match)=>[...g.team1,...g.team2]
-export function project(names:string[],played:Match[],history:Game[],eventId:number,rounds=6){
+export function project(names:string[],played:Match[],history:Game[],eventId:number,rounds=6,plan:RotationPlan={}){
   const roster=[...new Set(names.filter(Boolean))].sort()
   if(roster.length<4)return []
   // Freeze skill estimates at session start so the next card stays predictable.
@@ -10,6 +19,7 @@ export function project(names:string[],played:Match[],history:Game[],eventId:num
   const strength=(t:string[])=>t.reduce((s,n)=>s+rating(n),0)/2
   const limited=roster.some(n=>(prior.get(n)?.length??0)<3)
   const games=played.slice()
+  let deferred=pendingDeferral(roster,played,plan)
   // Rebuild from the full event, including games involving a departed player.
   // Each projected game updates these same counters without changing the event.
   const usage=new Map(roster.map(n=>[n,{played:0,wait:0,run:0,balance:0,lastSide:0,sideRun:0}]))
@@ -46,7 +56,7 @@ export function project(names:string[],played:Match[],history:Game[],eventId:num
     }
     const repeats=(t:string[])=>partnerships.get(key(t[0],t[1]))??0
     const consecutive=(t:string[])=>previous&&[previous.team1,previous.team2].some(side=>t.every(n=>side.includes(n)))?1:0
-    return four.slice(1).flatMap(b=>{
+    const choices=four.slice(1).flatMap(b=>{
       const team1=[four[0],b],team2=four.filter(n=>!team1.includes(n))
       const gap=Math.abs(strength(team1)-strength(team2))
       const rivals=team1.reduce((s,a)=>s+team2.reduce((v,b)=>v+(opponents.get(key(a,b))??0),0),0)
@@ -59,14 +69,21 @@ export function project(names:string[],played:Match[],history:Game[],eventId:num
           return u.lastSide===(first.includes(n)?1:-1)?u.sideRun+1:1
         })
         return {team1:first,team2:second,cost:cost+sideCost(first,1)+sideCost(second,-1),
+          preferred:deferred?(games.length===deferred.after
+            ? (roster.filter(n=>!seats(deferred!).includes(n)).every(n=>four.includes(n))?0:1)
+            : matchupKey({team1:first,team2:second})===matchupKey(deferred)?0:1):1,
+          newPartners:Number(repeats(first)>0)+Number(repeats(second)>0),repeatPartners:repeats(first)+repeats(second),
           longest:Math.max(3,...streaks),extended:streaks.filter(x=>x>3).length}
       }
-    }).sort(compareMatches)[0]
+    })
+    const allowed=deferred&&games.length===deferred.after?choices.filter(c=>matchupKey(c)!==matchupKey(deferred)):choices
+    return (allowed.length?allowed:choices).sort(compareMatches)[0]
   }
   // Avoid a fourth consecutive start on one side whenever the rest queue allows.
-  type Choice={longest:number;extended:number;cost:number}
+  type Choice={longest:number;extended:number;cost:number;preferred:number;newPartners:number;repeatPartners:number}
   function compareMatches(a:Choice,b:Choice){
-    return a.longest-b.longest||a.extended-b.extended||a.cost-b.cost
+    return a.longest-b.longest||a.extended-b.extended||a.preferred-b.preferred||
+      (plan.mode==='variety'?(a.newPartners-b.newPartners||a.repeatPartners-b.repeatPartners):0)||a.cost-b.cost
   }
   function next(){
     // Longest wait first. Never sit twice if everyone waiting can fit.
@@ -77,7 +94,9 @@ export function project(names:string[],played:Match[],history:Game[],eventId:num
       return y.wait-x.wait || Number(x.run>=maxRun)-Number(y.run>=maxRun) ||
         x.played-y.played || x.run-y.run
     }
-    const byWait=roster.slice().sort(compare)
+    // One explicitly requested rest is an exception to the queue for this game only.
+    const sit=deferred&&games.length===deferred.after&&roster.length>4?deferred.rest:undefined
+    const byWait=roster.filter(n=>n!==sit).sort(compare)
     const cutoff=byWait[3]
     const required=byWait.filter(n=>compare(n,cutoff)<0)
     const tied=byWait.filter(n=>compare(n,cutoff)===0)
@@ -91,6 +110,7 @@ export function project(names:string[],played:Match[],history:Game[],eventId:num
   }
   return Array.from({length:rounds},()=>{
     const {team1,team2}=next()
+    if(deferred&&games.length>deferred.after&&matchupKey({team1,team2})===matchupKey(deferred))deferred=null
     games.push({team1,team2})
     record({team1,team2})
     const win=Math.round(100*chance(strength(team1),strength(team2)))
