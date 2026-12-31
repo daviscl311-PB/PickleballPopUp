@@ -1,8 +1,8 @@
-import {useEffect,useRef,useState} from 'react';
+import {useEffect,useRef,useState,type ReactNode} from 'react';
 import {Link,useLocation,useNavigate} from 'react-router-dom'
 import {useAuth} from '../context/AuthContext'
 import {useApi} from '../hooks/useApi'
-import LiveGameTimer from '../components/LiveGameTimer'
+import LiveGameTimer,{OpeningCourt} from '../components/LiveGameTimer'
 import TeamPickerModal from '../components/TeamPickerModal'
 import ScoreEntryModal from '../components/ScoreEntryModal'
 import type {SubGame} from '../types'
@@ -10,9 +10,11 @@ import type {Game as PastGame} from './analytics'
 import {project} from './rotation'
 import {videoClock,type CameraStatus,type VideoSync} from './videoClock'
 
-type Game={opening?:SubGame['opening'],sgid:number|string,status?:string,startedat?:string|null,endedat?:string|null,team1:string[],team2:string[]}
+type RemoteStatus=CameraStatus & {cameras?:{
+  device:string,name:string,online:boolean,state:string,sgid:number|string|null,label:string,detail:string
+}[]}
 type Mark={player?:string|null,marker:string,sgid:number,kind:string,tapped:number,video:number|null,mine:boolean,removed?:boolean}
-type Props={id:string,user:string,games:Game[],request:<T>(path:string,opts?:RequestInit)=>Promise<T>,exit:()=>void}
+type Props={id:string,user:string,games:SubGame[],setup?:ReactNode,chooseTeams?:()=>void,endGame?:()=>void,request:<T>(path:string,opts?:RequestInit)=>Promise<T>,exit:()=>void}
 const kinds=['Body Bag','Net Cord','Outburst','Great Rally','Winner','Replay']
 const colors=['#ff9476','#c5f572','#ffcb65','#8ee8db','#a3cbff','#d5bbff']
 function clock(ms:number){
@@ -23,8 +25,8 @@ function stored<T>(key:string,fallback:T):T{
   try{return JSON.parse(localStorage.getItem(key)||'null')??fallback}catch{return fallback}
 }
 const style=`
-#court{position:fixed;inset:0;z-index:2000;overflow:auto;overscroll-behavior:contain;background:#0c1b1d;color:white;font:16px/1.3 system-ui;font-variant-numeric:tabular-nums}
-#court section{max-width:650px;margin:auto;padding:max(10px,env(safe-area-inset-top)) 12px max(20px,env(safe-area-inset-bottom));display:grid;gap:10px}
+#court{position:fixed;inset:0;z-index:950;overflow:auto;overscroll-behavior:contain;background:#0c1b1d;color:white;font:16px/1.3 system-ui;font-variant-numeric:tabular-nums}
+#court>section{max-width:650px;min-width:0;grid-template-columns:minmax(0,1fr);margin:auto;padding:max(10px,env(safe-area-inset-top)) 12px max(20px,env(safe-area-inset-bottom));display:grid;gap:10px}
 #court .row{display:flex;align-items:center;justify-content:space-between;gap:7px;flex-wrap:wrap}
 #court button,#court input{background:#233a3c;border:0;border-radius:12px;padding:9px 12px;font:700 16px system-ui;color:white;min-height:46px;touch-action:manipulation;cursor:pointer}
 #court button:active{transform:scale(.95);filter:brightness(1.24)}
@@ -46,9 +48,23 @@ const style=`
 #court .music button{flex:1;padding:8px}
 #court a{color:#a2f4b5}
 #court label,#court p{display:block;margin:8px 0;overflow-wrap:anywhere}
+.dji-native-launch{display:none!important}
+#court .camera-list{display:flex;gap:6px;flex-wrap:wrap}
+#court .camera-list span{flex:1 1 130px;min-width:0;overflow-wrap:anywhere;padding:7px 10px;background:#172e31;border-radius:8px;font-size:14px}
+#court .camera-list b{display:block;margin-top:2px}
+#court .lens .card{background:#172e31;color:white;overflow-wrap:anywhere}
+#court .lens strong{font-size:16px}
+#court .lens a{background:#233a3c;color:#bcffda}
+#court .lens button{background:#365659}
+#court .positions{text-align:center;border-top:1px solid #355254}
+#court .positions summary{min-height:40px;text-align:left}
+#court .positions .opening{margin:0 auto}
+#court .positions .boxes button{font-size:clamp(19px,4vw,29px)}
+#court .positions .save{min-height:52px}
+#court .finish{background:#513326;color:#ffdfbc}
 @media(orientation:landscape) and (max-height:550px){#court .pad{grid-template-columns:repeat(3,1fr)}#court .pad button{min-height:66px}#court section{gap:5px}}
 `
-export default function CourtRemote({id,user,games,request,exit}:Props){
+export default function CourtRemote({id,user,games:incoming,request,exit,setup,chooseTeams,endGame}:Props){
   const test=id.startsWith('test-')
   const key='court.v1.'+id+'.'+user, url='/api/games/'+id+'/markers'
   const [now,setNow]=useState(Date.now), delta=useRef(0)
@@ -59,15 +75,23 @@ export default function CourtRemote({id,user,games,request,exit}:Props){
   const [warning,warn]=useState('')
   const [manual,setManual]=useState<VideoSync|null>(()=>stored(key+'.video.v2',null))
   const [seconds,setSeconds]=useState('0')
+  // Prefer a server-accepted map while an older scoreboard poll is in flight.
+  const [justSaved,saveMap]=useState<{id:number,map:NonNullable<SubGame['opening']>}>()
+  const games=justSaved?incoming.map(g=>g.sgid===justSaved.id&&g.status==='in_progress'&&justSaved.map.version>(g.opening?.version??0)
+    ?{...g,opening:justSaved.map,startedat:g.opening?.confirmedAt?g.startedat:justSaved.map.confirmedAt}:g):incoming
   const active=games.find(g=>g.status==='in_progress')
-  const [vision,setVision]=useState<CameraStatus|null>(null)
+  const [setupOpen,toggleSetup]=useState(false)
+  const [statusTime,setStatusTime]=useState(0)
+  const [vision,setVision]=useState<RemoteStatus|null>(null)
   const confirmed=!!active?.opening?.confirmedAt&&!!active?.startedat
-  const video=videoClock(games,manual,vision,now+delta.current)
+  const fresh=statusTime>0&&now-statusTime<10000
+  const cameras=vision?.cameras??[]
+  const video=videoClock(games,manual,fresh?vision:null,now+delta.current)
   const videoLabel=video.state==='ended'?(video.elapsed===null?'Video clock stopped':'Video '+clock(video.elapsed)+' · Ended'):video.state==='waiting'?'Video clock · Confirm positions':video.elapsed===null?'Sync video clock':('Video '+clock(video.elapsed)+(video.source==='auto'?' · Auto sync':' · Adjust'))
   useEffect(()=>{
     if(test)return;
     let live=true,working=false;
-    async function get(){if(working)return;working=true;try{const r=await request<CameraStatus>('/api/games/'+id+'/vision/status');if(live)setVision(r)}catch{if(live)setVision(old=>old?{...old,online:false}:null)}finally{working=false}}
+    async function get(){if(working)return;working=true;try{const r=await request<RemoteStatus>('/api/games/'+id+'/vision/status',{cache:'no-store',signal:AbortSignal.timeout(8000)});if(live){setVision(r);setStatusTime(Date.now())}}catch{if(live)setStatusTime(-1)}finally{working=false}}
     void get();const t=setInterval(get,2000);return()=>{live=false;clearInterval(t)}
   },[id,test,request])
   const [pick,setPick]=useState<{game:string,player:string|null}|null>(null)
@@ -120,7 +144,7 @@ export default function CourtRemote({id,user,games,request,exit}:Props){
     if(!active||!selected||!confirmed)return
     const time=Date.now()
     const tapped=Math.round(time+delta.current)
-    const startAt=videoClock(games,manual,vision,tapped).startAt
+    const startAt=videoClock(games,manual,fresh?vision:null,tapped).startAt
     const m={player:selected.player,marker:crypto.randomUUID(),kind,sgid:Number(active.sgid),tapped,mine:true,video:startAt===null?null:Math.max(0,tapped-startAt),removed:false}
     setPick(null)
     persist([...queue.current,m]);navigator.vibrate?.(35);void refresh()
@@ -149,8 +173,32 @@ export default function CourtRemote({id,user,games,request,exit}:Props){
     <div className="row"><button onClick={exit}>{test?'‹ Tests':'‹ Event'}</button><b>{test?<span style={{color:'#ffcb65'}}>TEST · Remote</span>:'Court Remote'}</b><strong>{confirmed&&active?.startedat?clock(now+delta.current-Date.parse(active.startedat)):'—'}</strong></div>
     <div className="row"><small>{active?'Game '+gameNo(Number(active.sgid)):'Waiting for a game to start'}</small>
     <small>{sync}{pending.length?' · '+pending.length+' pending':''}</small></div>
-    {!test&&<small role="status">BARn Vision · {vision?.online?vision.state==='recording'?'● Recording':vision.state==='ready'?'Camera ready':vision.state==='saving'?'Saving video':'Camera '+vision.state:'Camera offline'}</small>}
-    {active&&!confirmed&&<small>Waiting for starting positions to be confirmed.</small>}
+    {!test&&<>
+      <div className="row"><b>BARn Vision</b>
+        {setup&&<><button aria-expanded={setupOpen} onClick={()=>toggleSetup(!setupOpen)}>{setupOpen?'Close setup':'Phone setup'}</button>
+          <button onClick={()=>window.dispatchEvent(new CustomEvent('barn-dji-setup',{detail:{event:Number(id)}}))}>DJI controls</button></>}
+      </div>
+      <div role="status" className="camera-list">
+        {!fresh?<small>{statusTime===0?'Checking camera connections…':'Camera status unavailable. Check each camera.'}</small>:!cameras.length?<small>No cameras connected. You can still play and score.</small>:cameras.map(c=>{
+          const recording=c.online&&c.state==='recording'&&confirmed&&String(c.sgid)===String(active?.sgid)
+          const ready=c.online&&c.state==='ready'&&!confirmed
+          const label=!c.online||c.state==='offline'?'Offline':recording?'● Recording':c.state==='recording'?'Check game ID':
+            ready?'Ready':c.state==='ready'?'Awaiting recording':c.state==='saving'?'Saving':c.state==='error'?'Needs attention':'Waiting'
+          return <span key={c.device} title={[c.label,c.detail].filter(Boolean).join(' · ')}>{c.name}
+            <b style={{color:recording?'#ff9d99':ready?'#c5f572':'#ffcf83'}}>{label}</b>{c.online&&c.state==='error'&&c.detail&&<small>{c.detail}</small>}</span>
+        })}
+      </div>
+      {setup&&setupOpen&&<div className="lens">{setup}</div>}
+      {!active&&chooseTeams&&<button onClick={chooseTeams}>Choose teams for next game</button>}
+      {active&&setup&&<details className="positions" key={active.sgid} open={!confirmed}>
+        <summary>{confirmed?'Review or correct positions':'Set positions · use the main camera view'}</summary>
+        <small>{confirmed?'Corrections keep the same recording.':'Confirm once to start the clock and all ready cameras. Check each camera before serving.'}</small>
+        <OpeningCourt record subGame={active} eventId={id} apiFetch={request} canPosition onConfirmed={()=>toggleSetup(false)}
+          onSaved={map=>saveMap({id:active.sgid,map})}/>
+      </details>}
+      {confirmed&&endGame&&<button className="finish" onClick={endGame}>End game · save score to stop cameras</button>}
+    </>}
+    {active&&!confirmed&&!setup&&<small>Waiting for starting positions to be confirmed.</small>}
     {warning&&<b role="alert">{warning}</b>}
     {active&&<>
       <div className="teams">{[active.team1,active.team2].map((team,i)=><div key={i}>
