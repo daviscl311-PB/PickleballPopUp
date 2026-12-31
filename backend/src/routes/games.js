@@ -434,7 +434,9 @@ function ensureRotation(){
   return rotationSchema ||= db.query(`CREATE TABLE IF NOT EXISTS RotationBreaks (
     gid integer REFERENCES Games(gid) ON DELETE CASCADE,
     uid integer REFERENCES Users(uid) ON DELETE CASCADE,
-    PRIMARY KEY(gid,uid))`).catch(e=>{rotationSchema=null;throw e});
+    PRIMARY KEY(gid,uid))`).then(()=>db.query(`CREATE TABLE IF NOT EXISTS RotationPlans (
+    gid integer PRIMARY KEY REFERENCES Games(gid) ON DELETE CASCADE,
+    plan jsonb NOT NULL DEFAULT '{}'::jsonb)`)).catch(e=>{rotationSchema=null;throw e});
 }
 router.post('/:id/rotation',hostOrAdmin,async(req,res)=>{
   const {away,previous,roster}=req.body;
@@ -461,12 +463,51 @@ router.post('/:id/rotation',hostOrAdmin,async(req,res)=>{
   }catch(e){res.status(e.lineupStatus||500).json({error:e.lineupStatus?e.message:'Could not update rotation. Please retry.'})}
 });
 
+// Admin/host choices are shared across court screens, not saved as played games.
+router.post('/:id/rotation-plan',hostOrAdmin,async(req,res)=>{
+  if(!visionId(req.params.id))return res.status(400).json({error:'Invalid event.'});
+  const {mode,deferred}=req.body;
+  if(mode===undefined&&deferred===undefined||mode!==undefined&&!['balanced','variety'].includes(mode))
+    return res.status(400).json({error:'Invalid lineup preference.'});
+  try{
+    await ensureRotation();
+    await db.transaction(async client=>{
+      const {rows:[event]}=await client.query('SELECT status FROM games WHERE gid=$1 FOR UPDATE',[req.params.id]);
+      if(!event||event.status==='completed')rejectLineup('This session has ended.',409);
+      const patch={};
+      if(mode!==undefined)patch.mode=mode;
+      if(deferred!==undefined){
+        if(deferred===null)patch.deferred=null;
+        else{
+          const {team1,team2,after,rest}=deferred;
+          if(![team1,team2].every(t=>Array.isArray(t)&&t.length===2&&t.every(n=>typeof n==='string'))||
+              new Set([...team1,...team2]).size!==4||!Number.isInteger(after)||after<0||
+              rest!=null&&(typeof rest!=='string'||![...team1,...team2].includes(rest)))rejectLineup('Invalid deferred matchup.');
+          const {rows:[state]}=await client.query(`SELECT COUNT(*) FILTER (WHERE status IN ('completed','uncounted'))::int AS played,
+              COUNT(*) FILTER (WHERE status='in_progress')::int AS active FROM subgames WHERE gid=$1`,[req.params.id]);
+          if(state.active||state.played!==after)rejectLineup('The game changed. Refresh before moving a matchup.',409);
+          const {rows:roster}=await client.query(`SELECT u.username FROM gameplayers p JOIN users u ON u.uid=p.uid
+              LEFT JOIN rotationbreaks b ON p.gid=b.gid AND p.uid=b.uid
+              WHERE p.gid=$1 AND p.status IN ('selected','joined') AND b.uid IS NULL`,[req.params.id]);
+          if(![...team1,...team2].every(n=>roster.some(r=>r.username===n))||rest&&roster.length<5)
+            rejectLineup('The roster changed or there are not enough players for a rest.',409);
+          patch.deferred={team1,team2,after,...(rest?{rest}:{})};
+        }
+      }
+      await client.query(`INSERT INTO rotationplans(gid,plan) VALUES ($1,$2::jsonb)
+        ON CONFLICT (gid) DO UPDATE SET plan=rotationplans.plan||EXCLUDED.plan`,[req.params.id,JSON.stringify(patch)]);
+    });
+    res.json({success:true});
+  }catch(e){res.status(e.lineupStatus||500).json({error:e.lineupStatus?e.message:'Could not update the lineup. Please retry.'})}
+});
 async function eventRoster(id) {
     await ensureRotation();
     const { rows } = await db.query(`
-      SELECT Users.Username, EXISTS(SELECT 1 FROM RotationBreaks b WHERE b.gid=GamePlayers.gid AND b.uid=GamePlayers.uid) AS away
+      SELECT Users.Username, EXISTS(SELECT 1 FROM RotationBreaks b WHERE b.gid=GamePlayers.gid AND b.uid=GamePlayers.uid) AS away,
+        COALESCE(r.plan,'{}'::jsonb) AS rotation_plan
       FROM GamePlayers
       JOIN Users ON GamePlayers.UID = Users.UID
+      LEFT JOIN RotationPlans r ON r.gid=GamePlayers.gid
       WHERE GamePlayers.GID = $1 AND GamePlayers.Status IN ('joined', 'selected')
     `, [id]);
     return rows;
@@ -559,8 +600,8 @@ router.get('/:id/projection', async (req, res) => {
       rest:names.filter(n => !current.team1.includes(n) && !current.team2.includes(n))} : null;
     const state = {...empty, offset:played.length, active};
     if (names.length < 4) return res.json(state);
-    const {project} = await import('../../../frontend/src/pages/rotation.ts');
-    const rows = project(names, active ? [...played,active] : played, await analyticsGames(db,{lineupFor:id}), id, 18);
+    const {project,rotationPlan} = await import('../../../frontend/src/pages/rotation.ts');
+    const rows = project(names, active ? [...played,active] : played, await analyticsGames(db,{lineupFor:id}), id, 18, rotationPlan(players));
     res.json({...state, rows, limited:rows.some(row => row.limited)});
   } catch (e) {
     console.error('Schedule preview failed', e.message);
