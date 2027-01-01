@@ -1,4 +1,5 @@
-import { Breakdown, type Recap } from './Results';
+import {highlightURL,maxClips} from '../../../backend/src/recapHighlights.mjs';
+import { Breakdown, RecapClips, type Recap } from './Results';
 import { useEffect, useMemo, useRef, useState, type ReactNode } from 'react';
 import { useAuth } from '../context/AuthContext';
 import { useApi, useNotification } from '../hooks/useApi';
@@ -221,25 +222,30 @@ export default function Admin() {
   );
 }
 
-type Copy={held?:boolean;artError?:boolean;artReady?:boolean;notes?:string;scene?:string;summary?:string;target?:string;headline:string;sub:string;quip:string;roast:string;which:number;art?:string};
+type Copy={highlightLinks?:string[];held?:boolean;artError?:boolean;artReady?:boolean;notes?:string;scene?:string;summary?:string;target?:string;headline:string;sub:string;quip:string;roast:string;which:number;art?:string};
 type Edition=Recap & {step?:number;artPending?:boolean;canSchedule?:boolean;choices?:{uid:number;username:string;played:boolean;selected:boolean}[];history?:{username:string;state:string}[];remaining?:{uid:number;username:string}[];listKey?:string;optional?:{uid:number;username:string;selected:boolean}[];building?:boolean;buildStage?:string;buildFailure?:string;reviewCode?:string;writer:boolean;artist:boolean;mediaStatus:string;players:string[];state:string;copy?:Copy;image:string;imageHash:string;version:string;message:string};
 function RecapDesk(){
   const {apiFetch}=useAuth();
   const [date,setDate]=useState('');
   const [data,setData]=useState<Edition|null>(null);
   const [copy,edit]=useState<Copy>();
+  const [pendingClip,setPendingClip]=useState('');
+  const clipURL=highlightURL(pendingClip);
+  const clips=copy?.highlightLinks||[];
+  const duplicate=!!clipURL&&clips.includes(clipURL);
   const [confirm,setConfirm]=useState('');
   const [busy,setBusy]=useState(false);
   const [error,setError]=useState('');
   const [previewHash,setPreviewHash]=useState('');
   const [sample,setSample]=useState('');
-  const dirty=JSON.stringify(copy)!==JSON.stringify(data?.copy);
+  const dirty=!!pendingClip.trim()||JSON.stringify(copy)!==JSON.stringify(data?.copy);
   function change(patch:Partial<Copy>){setSample('');setConfirm('');edit(c=>c&&({...c,...patch}));}
   async function run(action:string,day=date,extraIds?:number[]){
     if(busy)return;
     setBusy(true);setError('');setConfirm('');
     try{
       const result=await apiFetch<Edition>('/api/recap/admin',{method:'POST',body:JSON.stringify({date:day||undefined,action,extraIds,listKey:data?.listKey,names:data?.remaining?.filter(p=>extraIds?.includes(p.uid)).map(p=>p.username),confirm:action===confirm,players:data?.players,version:data?.version,imageHash:action==='artwork'&&sample?previewHash:data?.imageHash,copy:['save','summary','artwork'].includes(action)||(action==='back'&&data?.step===2)?copy:undefined})});
+      if(action==='skip'||action==='restore')setPendingClip('');
       setExtraIds(result.choices?.filter(p=>p.selected).map(p=>p.uid)||[]);setPicking(false);selectPanel('');setData(result);edit(result.copy);setDate(result.date);setSample('');
     }catch(e){setError(e instanceof Error?e.message:'Could not load recap');}
     finally{setBusy(false);}
@@ -378,7 +384,7 @@ function RecapDesk(){
   const stack={display:'grid',gap:12,minWidth:0,gridTemplateColumns:'minmax(0,1fr)'};
   const line={borderTop:'1px solid var(--line)',paddingTop:14};
   function toggle(name:string){setPicking(false);selectPanel(panel===name?'':name);setConfirm('');setError('')}
-  function discard(){setPicking(false);edit(data?.copy);setSample('');setConfirm('');setError('');selectPanel('')}
+  function discard(){setPendingClip('');setPicking(false);edit(data?.copy);setSample('');setConfirm('');setError('');selectPanel('')}
   return <section style={{...stack,gap:18,marginTop:24}}>
     <header style={{...row,justifyContent:'space-between'}}>
       <h2>The BARn Burner</h2>
@@ -404,6 +410,7 @@ function RecapDesk(){
         {data.building?<p role="status" style={{padding:20,background:'var(--green-light)'}}>{data.artPending?'Summary approved. Creating your illustration…':'Writing the summary and roast…'} This page refreshes automatically.</p>:scheduled?<div style={stack}>
           <h2>Scheduled for 3 PM Central</h2>
           <p>{date} · {data.players.join(', ')}</p>
+          <RecapClips links={copy.highlightLinks}/>
           <p>Only the approved list can receive this recap. Anyone who opts out will be skipped.</p>
           <button disabled={busy} className="btn btn-secondary" onClick={()=>run('cancel')}>Cancel scheduled send &amp; edit recipients</button>
         </div>:<>
@@ -413,7 +420,7 @@ function RecapDesk(){
               <p>Automatic writing failed{data.buildFailure?' ('+data.buildFailure+')':''}. Your draft is still available.</p>
               {data.writer&&<button className="btn btn-secondary" onClick={()=>run('retryWriting')}>Retry automatic writing</button>}
             </div>}
-            {dirty&&<button className="btn btn-secondary" disabled={busy} onClick={()=>run('save')}>Save private draft</button>}
+            {dirty&&<button className="btn btn-secondary" disabled={busy||!!pendingClip.trim()} onClick={()=>run('save')}>Save private draft</button>}
             {busy&&<p role="status">Working on your draft…</p>}
             <div style={{...stack,lineHeight:1.5}}>
               <strong>{copy.headline}</strong><p style={{whiteSpace:"pre-wrap"}}>{copy.summary||data.headline}</p>
@@ -439,14 +446,33 @@ function RecapDesk(){
                 </div></details>
 
             </fieldset>}
+            <fieldset disabled={busy} style={{...stack,...line,borderLeft:0,borderRight:0,borderBottom:0}}>
+              <legend style={{fontWeight:700}}>Add video highlights (optional)</legend>
+              <small>Use clips you are happy for all signed-in players to see. The recap shows links after approval. It does not change file access or send a separate text.</small>
+              <RecapClips links={clips} remove={i=>change({highlightLinks:clips.filter((_,index)=>index!==i)})}/>
+              {clips.length<maxClips&&<>
+                <label>Google Drive or YouTube video link
+                  <input className="settings-input" style={{width:'100%'}} value={pendingClip} type="url" autoComplete="off" maxLength={512}
+                    placeholder="Paste a video link" onChange={e=>setPendingClip(e.target.value)}/>
+                </label>
+                {pendingClip.trim()&&<div style={row}>
+                  {clipURL&&!duplicate?<><a className="btn btn-secondary btn-sm" href={clipURL} target="_blank" rel="noopener noreferrer" referrerPolicy="no-referrer">Preview clip ↗</a>
+                    <button type="button" className="btn btn-primary btn-sm" onClick={()=>{change({highlightLinks:[...clips,clipURL]});setPendingClip('')}}>Include clip</button></>:
+                    <small role="alert">{duplicate?'Clip already included.':'Paste a Drive file link or a YouTube video link. Leave out private camera links and access keys.'}</small>}
+                  <button type="button" className="btn btn-secondary btn-sm" onClick={()=>setPendingClip('')}>Clear</button>
+                </div>}
+              </>}
+              {pendingClip.trim()&&<small>Include the clip or clear the link before saving or approving.</small>}
+            </fieldset>
             <label>Artwork direction (optional)<textarea className="settings-input" maxLength={350} placeholder="Describe the scene or let the recap guide it" value={copy.scene||''} onChange={e=>change({scene:e.target.value})}/></label>
             <div style={{...row,...line,justifyContent:'space-between'}}>
               <button className="btn btn-secondary btn-sm" disabled={busy} onClick={()=>run('skip')}>Skip day</button>
-              <button className="btn btn-primary" disabled={busy||!copy.headline.trim()} onClick={()=>run('summary')}>{copy.art||copy.artReady?'Approve summary & review saved artwork →':'Approve summary & generate artwork →'}</button>
+              <button className="btn btn-primary" disabled={busy||!!pendingClip.trim()||!copy.headline.trim()} onClick={()=>run('summary')}>{copy.art||copy.artReady?'Approve summary & review saved artwork →':'Approve summary & generate artwork →'}</button>
             </div>
           </>}
           {step===2&&<>
             <h2>Review the artwork</h2>
+            <RecapClips links={copy.highlightLinks}/>
             {copy.artError&&!sample&&<p role="alert">AI artwork was unavailable. This is a house illustration. Regenerate or choose another.</p>}
             <figure ref={previewRef}><img src={sample||data.image} alt="Private recap cover" style={{display:'block',width:'100%',maxWidth:500,margin:'auto',borderRadius:8}}/></figure>
             <div style={row}>
@@ -473,6 +499,7 @@ function RecapDesk(){
           </>}
           {step===3&&<>
             <h2>Choose recipients · {extraIds.length} selected</h2>
+            <RecapClips links={copy.highlightLinks}/>
             {copy.held&&<p role="alert">Scheduled send held. Review the recipient list and choose when to send again.</p>}
             <p>Only subscribed players with texts enabled who haven’t already been sent this recap are listed.</p>
             {[true,false].map(played=>{
@@ -497,6 +524,8 @@ function RecapDesk(){
             <h2>Send to {data.players.length} {data.players.length===1?'subscriber':'subscribers'}</h2>
             <p>{data.players.join(', ')}</p>
             <small>{date} · {data.mediaStatus} · Review code {data.reviewCode}</small>
+            <RecapClips links={copy.highlightLinks}/>
+            {!!copy.highlightLinks?.length&&<small>These links appear in the signed-in recap. Go back to Summary to change them.</small>}
             <details><summary style={{cursor:'pointer'}}>Review approved recap</summary><p style={{whiteSpace:"pre-wrap"}}>{copy.summary}</p><p>{copy.roast}</p>
               <img src={data.image} alt="Approved cover" style={{width:'100%',maxWidth:450}}/></details>
             {!confirm?<><div style={row}>
@@ -539,6 +568,7 @@ function RecapDesk(){
           {copy&&(draft||locked)&&<>
             {!panel&&<>
               <p style={{lineHeight:1.55,whiteSpace:'pre-wrap'}}>{copy.summary||data.headline}</p>
+              {locked&&<RecapClips links={copy.highlightLinks}/>}
               {copy.roast&&<div style={{borderLeft:'3px solid var(--yellow)',paddingLeft:14,lineHeight:1.5}}><strong>Roast of the day</strong><p>{copy.roast}</p></div>}
             </>}
             {locked&&!dirty&&!panel&&data.remaining&&<div style={{...stack,...line}}>

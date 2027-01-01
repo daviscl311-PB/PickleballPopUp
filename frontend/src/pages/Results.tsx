@@ -1,3 +1,4 @@
+import {highlightURL} from '../../../backend/src/recapHighlights.mjs';
 import {DaySummary} from './DailyMatchups';
 import { useState, useEffect, FormEvent } from 'react';
 import { Link } from 'react-router-dom';
@@ -94,7 +95,26 @@ export default function Results() {
   );
 }
 
+export function RecapClips({links,remove}:{links?:string[];remove?:(index:number)=>void}) {
+  if (!links?.length) return null;
+  return <section style={{display:'grid',gap:8,minWidth:0}}>
+    <strong>Video highlights</strong>
+    {links.map((raw,i)=>{
+      const url=highlightURL(raw);
+      if(!url)return null;
+      return <div key={url} style={{display:'flex',gap:8,alignItems:'center',flexWrap:'wrap'}}>
+        <a className="btn btn-secondary btn-sm" href={url} target="_blank" rel="noopener noreferrer" referrerPolicy="no-referrer">
+          {remove?'Preview':'Watch'} clip {i+1} · {url.startsWith('https://drive.')?'Google Drive':'YouTube'} ↗
+        </a>
+        {remove&&<button type="button" className="btn btn-secondary btn-sm" aria-label={'Remove clip '+(i+1)} onClick={()=>remove(i)}>Remove</button>}
+      </div>;
+    })}
+    <small>Opens in a new tab. The video host controls who can watch.</small>
+  </section>;
+}
+
 export type Recap = {
+  highlightLinks?:string[];
   notes?: {name:string;record:string;text:string}[]; ai?:boolean;
   date: string; headline: string; awards: string[]; roast: string;
   stats: ResultsSummary['stats']; eligible: boolean; subscribed: boolean; enabled: boolean; published?:boolean; summary?:string;
@@ -172,6 +192,7 @@ export function Breakdown({data}:{data:Recap}){
         {data.published && <Cover key={data.date+data.roast} date={data.date}/> }
         <h2 className="report-heading">{data.headline}</h2>
         {data.summary&&<p style={{whiteSpace:"pre-wrap"}}>{data.summary}</p>}
+        {data.published&&<RecapClips links={data.highlightLinks}/>}
         {data.awards.map(item=><div key={item}>{item}</div>)}
         {data.roast && <div style={{borderLeft:'4px solid #e29b32',padding:'8px 14px'}}><strong>Roast of the day</strong><p>{data.roast}</p></div>}
         {data.stats.length > 0 && <div style={{overflowX:'auto'}}><PlayerStatsTable rows={data.stats} combined highlight={username} /></div>}
