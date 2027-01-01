@@ -354,7 +354,8 @@ export default function EventDetail() {
   const played = subGames.filter(wasPlayed);
   const completedSubGames = subGames.filter(sg => sg.status === 'completed');
   const durations = played.map(g=>Date.parse(g.endedat||'')-Date.parse(g.startedat||'')).filter(ms=>Number.isFinite(ms)&&ms>0);
-  const seconds = durations.length ? Math.round(durations.reduce((a,b)=>a+b,0)/durations.length/1000) : null;
+  // Match the Results clock, which displays completed seconds.
+  const seconds = durations.length ? Math.floor(durations.reduce((a,b)=>a+b,0)/durations.length/1000) : null;
   const avgTime = seconds===null ? '—' : Math.floor(seconds/60)+':'+String(seconds%60).padStart(2,'0');
 
   if(new URLSearchParams(route.search).get('remote')==='1'){
