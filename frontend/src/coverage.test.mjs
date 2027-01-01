@@ -15,3 +15,10 @@ test('a cloud-verified upload may start late or end early',()=>{
  assert.match(coverage({...clip,duration_ms:null},clock),/unknown/);
  assert.equal(markerPosition(clip.video_start+clip.duration_ms,clip),null);
 });
+
+test('legacy position edits do not establish missing footage',()=>{
+ const c={...clip,video_start:clip.video_start+49000};
+ const g={...clock,opening:{confirmedAt:new Date(c.video_start-1000).toISOString()}};
+ assert.match(coverage(c,g),/Check first serve/);
+ assert.match(coverage({...c,interrupted:true},g),/Partial/);
+});
