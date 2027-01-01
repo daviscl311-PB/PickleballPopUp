@@ -35,8 +35,15 @@ function prepareVision(){
       device text NOT NULL, name text NOT NULL DEFAULT 'Court camera', seen timestamptz NOT NULL DEFAULT now(),
       state text NOT NULL DEFAULT 'waiting', label text, detail text, sgid integer, video_start bigint,
       PRIMARY KEY(gid,token_hash,device))`))
+    .then(()=>db.query("ALTER TABLE BarnVisionDevices ADD COLUMN IF NOT EXISTS transport text NOT NULL DEFAULT 'phone'"))
+    .then(()=>db.query(`CREATE TABLE IF NOT EXISTS BarnVisionInvites (
+      gid integer NOT NULL REFERENCES Games(gid) ON DELETE CASCADE,
+      token_hash text NOT NULL, pair_hash text NOT NULL, expires timestamptz NOT NULL,
+      PRIMARY KEY(gid,token_hash))`))
     .then(()=>db.query('ALTER TABLE BarnVisionClips ADD COLUMN IF NOT EXISTS device text'))
     .then(()=>db.query('ALTER TABLE BarnVisionClips ADD COLUMN IF NOT EXISTS camera_name text'))
+    .then(()=>db.query('ALTER TABLE BarnVisionClips ADD COLUMN IF NOT EXISTS duration_ms integer, ADD COLUMN IF NOT EXISTS interrupted boolean NOT NULL DEFAULT false'))
+    .then(()=>db.query('CREATE TABLE IF NOT EXISTS BarnScoreOnly (sgid integer PRIMARY KEY REFERENCES SubGames(sgid) ON DELETE CASCADE)'))
     .catch(e=>{visionTables=null;throw e});
 }
 const cameraTokenHash=s=>crypto.createHash('sha256').update(s).digest('hex');
@@ -108,18 +115,27 @@ async function visionDevice(req,res,native=false){
       if(!p)return res.status(409).json({error:'Session camera connection expired.'});
       hash=p.token_hash;
     }
-    // Keep the original camera as the stable scorebook clock; each additional
-    // phone registers independently under the same expiring event credential.
-    const {rows:[pair]}=await db.query(`UPDATE BarnVisionPair SET device=COALESCE(device,$3)
-      WHERE gid=$1 AND token_hash=$2 AND expires>now() RETURNING gid,device`,[id,hash,b.device]);
-    if(!pair)return res.status(native?409:401).json({error:'Camera pairing expired. Re-pair from the event.'});
+    // Keep the first camera as the scorebook clock. Serialize registration
+    // on this event so simultaneous joins cannot exceed the six-camera limit.
     const name=String(b.name||'Court camera').trim().slice(0,40)||'Court camera';
-    const {rows:[registered]}=await db.query(`INSERT INTO BarnVisionDevices(gid,token_hash,device,name)
-      SELECT $1,$2,$3,$4 WHERE EXISTS(SELECT 1 FROM BarnVisionDevices WHERE gid=$1 AND token_hash=$2 AND device=$3)
-      OR (SELECT count(*) FROM BarnVisionDevices WHERE gid=$1 AND token_hash=$2)<6
-      ON CONFLICT(gid,token_hash,device) DO UPDATE SET name=excluded.name,seen=now() RETURNING device`,
-      [id,hash,b.device,name]);
-    if(!registered)return res.status(409).json({error:'Six cameras are already paired. Re-pair between games to reset the camera list.'});
+    const pairing=await db.transaction(async tx=>{
+      const {rows:[pair]}=await tx.query(`UPDATE BarnVisionPair p SET device=COALESCE(device,$3)
+        WHERE gid=$1 AND expires>now() AND (token_hash=$2 OR EXISTS (
+          SELECT 1 FROM BarnVisionInvites i WHERE i.gid=p.gid AND i.pair_hash=p.token_hash
+          AND i.token_hash=$2 AND i.expires>now())) RETURNING device,token_hash`,[id,hash,b.device]);
+      if(!pair)return null;
+      const {rows:[registered]}=await tx.query(`INSERT INTO BarnVisionDevices(gid,token_hash,device,name,transport)
+        SELECT $1,$2,$3,$4,$5 WHERE EXISTS(SELECT 1 FROM BarnVisionDevices WHERE gid=$1 AND token_hash=$2 AND device=$3)
+        OR (SELECT count(*) FROM BarnVisionDevices WHERE gid=$1 AND token_hash=$2)<6
+        ON CONFLICT(gid,token_hash,device) DO UPDATE SET name=excluded.name,transport=excluded.transport
+        WHERE BarnVisionDevices.transport=excluded.transport OR excluded.transport='dji' RETURNING device`,
+        [id,pair.token_hash,b.device,name,native?'dji':'phone']);
+      return {pair,registered};
+    });
+    if(!pairing)return res.status(native?409:401).json({error:'Camera pairing expired. Re-pair from the event.'});
+    const {pair,registered}=pairing;
+    if(!registered)return res.status(409).json({error:'Camera slot unavailable. Check for six paired cameras or remove an offline camera.'});
+    hash=pair.token_hash;
     const {rows:[event]}=await db.query('SELECT status FROM Games WHERE gid=$1',[id]);
     const games=await eventGames(id);
     const current=event?.status==='in_progress'?games.find(g=>g.status==='in_progress'):undefined;
@@ -133,10 +149,12 @@ async function visionDevice(req,res,native=false){
       const {rows:[game]}=await db.query("SELECT sgid FROM SubGames WHERE gid=$1 AND sgid=$2 AND opening IS NOT NULL",[id,c.sgid]);
       if(!game)return res.status(409).json({error:'Recording is not linked to a confirmed game.'});
       // Never lose a verified acknowledgement to a late local/save status.
-      await db.query(`INSERT INTO BarnVisionClips(clip,sgid,video_start,status,device,camera_name) VALUES($1,$2,$3,$4,$5,$6)
-        ON CONFLICT(clip) DO UPDATE SET status=CASE WHEN BarnVisionClips.status='verified' THEN 'verified' ELSE excluded.status END,updated=now()
+      await db.query(`INSERT INTO BarnVisionClips(clip,sgid,video_start,status,device,camera_name,duration_ms,interrupted) VALUES($1,$2,$3,$4,$5,$6,$7,$8)
+        ON CONFLICT(clip) DO UPDATE SET status=CASE WHEN BarnVisionClips.status='verified' THEN 'verified' ELSE excluded.status END,updated=now(),
+          duration_ms=COALESCE(excluded.duration_ms,BarnVisionClips.duration_ms),
+          interrupted=BarnVisionClips.interrupted OR excluded.interrupted
         WHERE BarnVisionClips.sgid=excluded.sgid AND BarnVisionClips.video_start=excluded.video_start AND (BarnVisionClips.device IS NULL OR BarnVisionClips.device=excluded.device)`,
-        [c.id,c.sgid,c.startedAt,c.status,b.device,name]);
+        [c.id,c.sgid,c.startedAt,c.status,b.device,name,Number.isFinite(c.durationMs)&&c.durationMs>0&&c.durationMs<=129600000?Math.round(c.durationMs):null,c.interrupted===true]);
       ack=c.id+':'+c.status;
     }
     const sgid=visionId(b.sgid)&&games.some(g=>Number(g.sgid)===Number(b.sgid))?Number(b.sgid):null;
@@ -173,6 +191,59 @@ async function hostOrAdmin(req, res, next) {
   next();
 }
 
+// A new phone gets its own link, never the existing event credential. Adding
+// a camera, including after a native DJI, leaves all other devices untouched.
+// Use a distinct endpoint so older deployments cannot mistake an add for reset.
+router.post('/:id/vision/invite',hostOrAdmin,async(req,res)=>{
+  res.set('Cache-Control','private, no-store');
+  const id=Number(req.params.id);
+  if(!visionId(id))return res.status(400).json({error:'Invalid event.'});
+  try{
+    await prepareVision();
+    const token=crypto.randomBytes(32).toString('hex');
+    const expires=await db.transaction(async tx=>{
+      const {rows:[event]}=await tx.query('SELECT status FROM Games WHERE gid=$1 FOR UPDATE',[id]);
+      if(!event||event.status==='completed')return null;
+      await tx.query(`INSERT INTO BarnVisionPair(gid,token_hash,expires,state) VALUES($1,$2,now()+interval '24 hours','waiting')
+        ON CONFLICT(gid) DO UPDATE SET token_hash=excluded.token_hash,expires=excluded.expires,state='waiting',
+        device=null,seen=null,label=null,detail=null,sgid=null,video_start=null WHERE BarnVisionPair.expires<=now()`,
+        [id,cameraTokenHash(crypto.randomBytes(32).toString('hex'))]);
+      const {rows:[pair]}=await tx.query('SELECT token_hash,expires FROM BarnVisionPair WHERE gid=$1 FOR UPDATE',[id]);
+      await tx.query('DELETE FROM BarnVisionInvites WHERE gid=$1 AND (expires<=now() OR pair_hash<>$2)',[id,pair.token_hash]);
+      await tx.query('INSERT INTO BarnVisionInvites(gid,token_hash,pair_hash,expires) VALUES($1,$2,$3,$4)',
+        [id,cameraTokenHash(token),pair.token_hash,pair.expires]);
+      return pair.expires;
+    });
+    if(!expires)return res.status(409).json({error:'Choose a scheduled or active event.'});
+    res.json({token,expiresIn:Math.max(0,Math.floor((Date.parse(expires)-Date.now())/1000))});
+  }catch(e){res.status(503).json({error:'Could not make a new link. Existing cameras are unchanged.'});}
+});
+
+// Forget only a silent device, with no effect on previously saved clips.
+router.post('/:id/vision/forget',hostOrAdmin,async(req,res)=>{
+  res.set('Cache-Control','private, no-store');
+  const id=Number(req.params.id),device=req.body?.device;
+  if(!visionId(id)||!cameraHex(device,32))return res.status(400).json({error:'Invalid camera.'});
+  try{
+    await prepareVision();
+    const removed=await db.transaction(async tx=>{
+      const {rows:[p]}=await tx.query('SELECT token_hash,device FROM BarnVisionPair WHERE gid=$1 FOR UPDATE',[id]);
+      if(!p)return false;
+      const {rowCount}=await tx.query(`DELETE FROM BarnVisionDevices WHERE gid=$1 AND token_hash=$2 AND device=$3
+        AND seen<now()-interval '12 seconds'`,[id,p.token_hash,device]);
+      if(!rowCount)return false;
+      if(p.device===device){
+        await tx.query(`UPDATE BarnVisionPair SET device=(SELECT device FROM BarnVisionDevices WHERE gid=$1 AND token_hash=$2
+          ORDER BY (state<>'offline') DESC,seen DESC LIMIT 1),seen=null,state='waiting',label=null,detail=null,sgid=null,video_start=null
+          WHERE gid=$1 AND token_hash=$2`,[id,p.token_hash]);
+      }
+      return true;
+    });
+    if(!removed)return res.status(409).json({error:'Disconnect this camera and wait 12 seconds before removing it.'});
+    res.json({removed:true});
+  }catch(e){res.status(503).json({error:'Could not remove camera.'});}
+});
+
 router.post('/:id/vision/pair',hostOrAdmin,async(req,res)=>{
   res.set('Cache-Control','private, no-store');
   if(!visionId(req.params.id))return res.status(400).json({error:'Invalid event.'});
@@ -193,21 +264,39 @@ router.post('/:id/vision/pair',hostOrAdmin,async(req,res)=>{
     res.json({token,expiresIn:86400});
   }catch(e){console.error('BARn Vision pairing:',e.message);res.status(503).json({error:'Could not pair camera. Scorekeeping is unaffected.'});}
 });
+// Coverage is separate from scoring. A later upload always takes precedence.
+router.put('/:id/vision/score-only/:sgid',hostOrAdmin,async(req,res)=>{
+  const {id,sgid}=req.params;
+  if(!visionId(id)||!visionId(sgid)||typeof req.body.value!=='boolean')return res.status(400).json({error:'Choose a completed game.'});
+  try {
+    await prepareVision();
+    if(req.body.value){
+      const result=await db.query(`INSERT INTO BarnScoreOnly (sgid)
+        SELECT sgid FROM SubGames WHERE gid=$1 AND sgid=$2 AND status IN ('completed','uncounted')
+        AND NOT EXISTS(SELECT 1 FROM BarnVisionClips WHERE sgid=$2)
+        ON CONFLICT(sgid) DO UPDATE SET sgid=excluded.sgid RETURNING sgid`,[id,sgid]);
+      if(!result.rows.length)return res.status(409).json({error:'Check for a new recording and try again.'});
+    }else await db.query('DELETE FROM BarnScoreOnly WHERE sgid=$2 AND EXISTS(SELECT 1 FROM SubGames WHERE gid=$1 AND sgid=$2)',[id,sgid]);
+    res.json({scoreOnly:req.body.value});
+  }catch{res.status(503).json({error:'Could not update footage status. Score unchanged.'});}
+});
 router.get('/:id/vision/status',requireUser,async(req,res)=>{
   res.set('Cache-Control','private, no-store');
   if(!visionId(req.params.id))return res.status(400).json({error:'Invalid event.'});
   try{
     await prepareVision();
     const {rows:[p]}=await db.query('SELECT expires,seen,state,label,detail,sgid,video_start::float8 AS video_start,device,token_hash FROM BarnVisionPair WHERE gid=$1',[req.params.id]);
-    const {rows:clips}=await db.query(`SELECT c.clip,c.sgid,c.video_start::float8 AS video_start,c.status,c.camera_name
+    const {rows:scoreOnly}=await db.query('SELECT sgid FROM BarnScoreOnly JOIN SubGames USING(sgid) WHERE gid=$1 AND NOT EXISTS(SELECT 1 FROM BarnVisionClips c WHERE c.sgid=SubGames.sgid)',[req.params.id]);
+    const {rows:clips}=await db.query(`SELECT c.duration_ms,c.interrupted,c.clip,c.sgid,c.video_start::float8 AS video_start,c.status,c.camera_name
       FROM BarnVisionClips c JOIN SubGames s USING(sgid) WHERE s.gid=$1
       ORDER BY CASE WHEN c.device=$2 THEN 0 WHEN c.device IS NULL THEN 1 ELSE 2 END,c.video_start ASC,c.clip`,[req.params.id,p?.device||null]);
-    const {rows:devices}=await db.query(`SELECT device,name,seen,state,label,detail,sgid,video_start::float8 AS "videoStart"
+    const {rows:devices}=await db.query(`SELECT device,name,transport,seen,state,label,detail,sgid,video_start::float8 AS "videoStart"
       FROM BarnVisionDevices WHERE gid=$1 AND token_hash=$2 ORDER BY name,device`,[req.params.id,p?.token_hash||'']);
-    const cameras=devices.map(d=>({...d,online:Date.parse(p.expires)>Date.now()&&Date.now()-Date.parse(d.seen)<12000,primary:d.device===p.device}));
-    const online=!!p&&Date.parse(p.expires)>Date.now()&&Date.now()-Date.parse(p.seen||0)<12000;
+    const cameras=devices.map(d=>({...d,online:d.state!=='offline'&&Date.parse(p.expires)>Date.now()&&Date.now()-Date.parse(d.seen)<12000,
+      removable:Date.now()-Date.parse(d.seen)>=12000,primary:d.device===p.device}));
+    const online=!!p&&p.state!=='offline'&&Date.parse(p.expires)>Date.now()&&Date.now()-Date.parse(p.seen||0)<12000;
     res.json({paired:!!p&&Date.parse(p.expires)>Date.now(),online,state:online?p.state:'offline',
-      label:online?p.label:'',detail:online?p.detail:'',sgid:online?p.sgid:null,videoStart:online?p.video_start:null,clips,cameras,now:Date.now()});
+      label:online?p.label:'',detail:online?p.detail:'',sgid:online?p.sgid:null,videoStart:online?p.video_start:null,clips,cameras,scoreOnly:scoreOnly.map(r=>r.sgid),now:Date.now()});
   }catch(e){res.status(503).json({error:'Camera status unavailable.'});}
 });
 
@@ -676,7 +765,7 @@ function fitsOpening(p,team1,team2) {
 }
 router.nextOpening = (p,g) => {
   if (!fitsOpening(p,g.team1,g.team2) || p.version !== (g.opening?.version ?? 0)) return null;
-  return {nearTeam:p.nearTeam,near:p.near,far:p.far,version:p.version+1,confirmedAt:new Date().toISOString()};
+  return {nearTeam:p.nearTeam,near:p.near,far:p.far,version:p.version+1,confirmedAt:g.opening?.confirmedAt || new Date().toISOString()};
 };
 
 router.put("/:id/subgame/:sgid/opening", hostOrAdmin, async (req,res) => {

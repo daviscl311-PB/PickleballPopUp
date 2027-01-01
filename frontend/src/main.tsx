@@ -2,11 +2,13 @@ import { StrictMode } from 'react'
 import { createRoot } from 'react-dom/client'
 import './index.css'
 import App from './App'
+import { ServeCountdown } from './components/ServeCountdown'
 import { unlockAudio } from './components/scream'
 
 createRoot(document.getElementById('root')!).render(
   <StrictMode>
     <App />
+    <ServeCountdown />
   </StrictMode>,
 )
 

@@ -1,6 +1,8 @@
+import {CameraSetup} from './CameraSetup';
+import {coverage,markerPosition} from './coverage';
 import {useEffect,useMemo,useState} from 'react';
 import {Link,useSearchParams} from 'react-router-dom';
-import {Radio,Camera,Film,ChartNoAxesCombined,Copy,Video,RefreshCw} from 'lucide-react';
+import {Radio,Camera,Film,ChartNoAxesCombined,Video} from 'lucide-react';
 import {useAuth} from './context/AuthContext';
 import {useApi} from './hooks/useApi';
 import type {Game} from './types';
@@ -12,15 +14,13 @@ const tabs=[{id:'live',label:'Live',icon:Radio},{id:'cameras',label:'Cameras',ic
 type Tab=typeof tabs[number]['id'];
 type Cam={device:string,name:string,state:string,online:boolean,primary:boolean,label:string,detail:string,sgid:number|null,seen?:string};
 type Clip={clip:string,sgid:number,status:string,camera_name:string|null,video_start:number,duration_ms?:number|null,interrupted?:boolean};
-type Status={paired:boolean,online:boolean,state:string,detail:string,clips:Clip[],cameras:Cam[]};
+type Status={scoreOnly?:number[],paired:boolean,online:boolean,state:string,detail:string,clips:Clip[],cameras:Cam[]};
 type Sub={sgid:number,team1:string[],team2:string[],status:string,team1score:number|null,team2score:number|null,startedat:string|null,endedat:string|null};
 type Marker={marker:string,sgid:number,player:string|null,kind:string,tapped:number,video:number|null};
 const gameFinished=(g:Sub)=>!!g.endedat||g.status==='completed'||g.team1score!=null&&g.team2score!=null;
-const clipWarning=(c:Clip,g:Sub)=>{if(c.interrupted)return 'Interrupted recording — check the partial clip.';if(gameFinished(g)&&c.status==='recording')return 'Recording not confirmed saved — check camera.';if(c.duration_ms==null)return '';const elapsed=Date.parse(g.endedat||'')-Date.parse(g.startedat||'');if(c.duration_ms<60000)return 'Short clip — check for missing footage.';if(elapsed>120000&&c.duration_ms<elapsed*.7)return 'Possible incomplete clip — shorter than game clock.';return '';};
 const cameraState=(c:Cam)=>!c.online?'Offline':c.state==='ready'?'Ready':c.state==='recording'?'Recording':c.state==='saving'?'Saving':c.state==='error'?'Needs attention':'Waiting';
 const watchUrl=(tab:Tab,event:string,clip?:Clip,at?:number)=>site+'/?'+new URLSearchParams({role:'vision',tab,...(event?{event}:{}),...(clip?{clip:clip.clip}:{}),...(at!==undefined?{at:String(at)}:{})}).toString();
 const stamp=(seconds:number)=>Math.floor(seconds/60)+':'+String(Math.floor(seconds%60)).padStart(2,'0');
-const timestamp=(m:Marker,c:Clip)=>Number.isFinite(m.tapped)&&Number.isFinite(c.video_start)?Math.max(0,(m.tapped-c.video_start)/1000):null;
 
 export default function BarnVision(){
  const {username,isAdmin,apiFetch}=useAuth();
@@ -31,13 +31,12 @@ export default function BarnVision(){
  const selected=events.find(e=>e.id===params.get('event'))||events.find(e=>e.status==='in_progress')||events.find(e=>day.format(e.date)===day.format(new Date()))||events.find(e=>e.status==='completed')||events[0];
  const id=selected?.id||'';
  const canManage=isAdmin||!!selected?.host&&selected.host.toLowerCase()===(username||'').toLowerCase();
- const [status,setStatus]=useState<Status|null>(null),[games,setGames]=useState<Sub[]>([]),[markers,setMarkers]=useState<Marker[]>([]),[error,setError]=useState(''),[pairError,setPairError]=useState(''),[pairLink,setPairLink]=useState(''),[busy,setBusy]=useState(false),[copied,setCopied]=useState(false),[filter,setFilter]=useState(''),[angle,setAngle]=useState(''),[gameFilter,setGameFilter]=useState('');
+ const [status,setStatus]=useState<Status|null>(null),[games,setGames]=useState<Sub[]>([]),[markers,setMarkers]=useState<Marker[]>([]),[error,setError]=useState(''),[filter,setFilter]=useState(''),[angle,setAngle]=useState(''),[gameFilter,setGameFilter]=useState('');
  
  const setTab=(t:Tab)=>setParams(p=>{const n=new URLSearchParams(p);n.set('tab',t);if(id)n.set('event',id);return n;},{replace:true});
  useEffect(()=>{const tick=setInterval(()=>{if(!document.hidden)refetch();},15000);return()=>clearInterval(tick);},[refetch]);
  useEffect(()=>{
-  setStatus(null);setGames([]);setMarkers([]);setFilter('');setAngle('');setGameFilter('');setError('');setPairError('');setCopied(false);
-  try{setPairLink(id?sessionStorage.getItem('barn-vision-pair:'+id)||'':'')}catch{setPairLink('')}
+  setStatus(null);setGames([]);setMarkers([]);setFilter('');setAngle('');setGameFilter('');setError('');
   if(!id)return;let active=true,working=false;
   async function poll(){if(working||document.hidden)return;working=true;try{
    const results=await Promise.allSettled([apiFetch<Status>('/api/games/'+id+'/vision/status'),apiFetch<Sub[]>('/api/games/'+id+'/subgames'),apiFetch<{rows:Marker[]}>('/api/games/'+id+'/markers')]);
@@ -50,15 +49,18 @@ export default function BarnVision(){
   void poll();const tick=setInterval(poll,3500);return()=>{active=false;clearInterval(tick)};
  },[id,apiFetch]);
  const cams=status?.cameras||[],clips=status?.clips||[],recording=cams.filter(c=>c.online&&c.state==='recording').length,online=cams.filter(c=>c.online).length,verified=clips.filter(c=>c.status==='verified').length;
- const missing=games.filter(g=>gameFinished(g)&&!clips.some(c=>c.sgid===g.sgid&&['local','uploading','verified'].includes(c.status)));
- const current=games.find(g=>g.status==='in_progress');
- const activePair=!!status?.paired;
- async function pair(){
-  if(!id||busy||!canManage)return;if(activePair&&!window.confirm('Reset pairing? Every camera will need the new link. Use the existing link to add another phone.'))return;
-  setBusy(true);setPairError('');setCopied(false);
-  try{const r=await apiFetch<{token:string}>('/api/games/'+id+'/vision/pair',{method:'POST'});const link=site+'/?role=live&event='+encodeURIComponent(id)+'#pair='+encodeURIComponent(r.token);setPairLink(link);try{sessionStorage.setItem('barn-vision-pair:'+id,link)}catch{};void refetch();}
-  catch(e){setPairError(e instanceof Error?e.message:'Unable to pair. Ask the event host or admin.')}finally{setBusy(false)}
+ const [marking,setMarking]=useState<number>(),[coverageError,setCoverageError]=useState('');
+ const scoreOnly=(g:Sub)=>!!status?.scoreOnly?.includes(g.sgid)&&!clips.some(c=>c.sgid===g.sgid);
+ async function markGame(sgid:number,value:boolean){
+   setMarking(sgid);setCoverageError('');
+   try{
+     await apiFetch('/api/games/'+id+'/vision/score-only/'+sgid,{method:'PUT',body:JSON.stringify({value})});
+     setStatus(old=>old&&({...old,scoreOnly:[...(old.scoreOnly||[]).filter(n=>n!==sgid),...(value?[sgid]:[])]}));
+   }catch(e){setCoverageError(e instanceof Error?e.message:'Could not update coverage. Try again.')}
+   finally{setMarking(undefined)}
  }
+ const missing=games.filter(g=>gameFinished(g)&&!scoreOnly(g)&&!clips.some(c=>c.sgid===g.sgid&&['local','uploading','verified'].includes(c.status)));
+ const current=games.find(g=>g.status==='in_progress');
  const matching=games.filter(g=>(!filter||[...g.team1,...g.team2].some(n=>n.toLowerCase().includes(filter.toLowerCase())))&&(!gameFilter||String(g.sgid)===gameFilter)&&(!angle||clips.some(c=>c.sgid===g.sgid&&c.camera_name===angle)));
  const angles=[...new Set(clips.map(c=>c.camera_name).filter((x):x is string=>!!x))].sort();
  const counts=markers.reduce<Record<string,number>>((acc,m)=>{acc[m.kind]=(acc[m.kind]||0)+1;return acc;},{});
@@ -79,27 +81,24 @@ export default function BarnVision(){
  <section className="card bv-card"><h2>Camera status</h2>{cams.length?cams.map(c=><div className="bv-row bv-line" key={c.device}><strong className="bv-camera-name">{c.name}{c.primary?' · Main clock':''}</strong><span className="bv-status" data-online={c.online}>{cameraState(c)}</span></div>):<p>No cameras connected to this session.</p>}<button className="btn btn-secondary" onClick={()=>setTab('cameras')}>Manage cameras</button></section>
  </>}
  {tab==='cameras'&&<>
- <section className="card bv-card"><div className="bv-line"><h2>Recording cameras</h2><span>{online} online · {cams.length}/6 paired</span></div>
- {cams.length?cams.map(c=><div className="bv-row" key={c.device}><div className="bv-line"><strong className="bv-camera-name">{c.name}</strong><span className="bv-status" data-online={c.online}>{cameraState(c)}</span></div><p className="bv-note">{c.primary?'Main clock · ':''}{c.label||'Quality not reported'}{c.detail?' · '+c.detail:''}</p>{!c.online&&selected?.status==='in_progress'&&<p role="alert" className="bv-alert">Camera offline — check power, Wi-Fi or Bluetooth.</p>}{c.seen&&<small>Last seen {new Date(c.seen).toLocaleTimeString('en-US',{timeZone:tz,hour:'numeric',minute:'2-digit',second:'2-digit'})} CT</small>}</div>):<p>Pair your first camera to get started.</p>}</section>
- {canManage&&<section className="card bv-card"><h2>Add a phone</h2><p>Open the same private pairing link on each iPhone, name the angle and tap Enable camera. Select lens and zoom on the recording phone.</p>
- {pairLink&&activePair&&<div className="bv-flex"><a className="btn btn-primary" href={pairLink} target="_blank" rel="noreferrer">Open camera</a><button className="btn btn-secondary" onClick={async()=>{try{await navigator.clipboard.writeText(pairLink);setCopied(true)}catch{setPairError('Copy the link from the Open camera button.')}}}><Copy size={17}/>{copied?'Copied':'Copy pairing link'}</button>{typeof navigator.share==='function'&&<button className="btn btn-secondary" onClick={()=>void navigator.share({title:'BARn Vision camera setup',url:pairLink}).catch(()=>{})}>Share link</button>}</div>}
- {activePair&&!pairLink&&<p className="bv-note">Already paired. Copy the existing link from a paired phone or reset pairing between games.</p>}
- <button className="btn btn-secondary" style={{marginTop:8}} disabled={busy||!id||selected?.status==='completed'||cams.some(c=>c.online&&['recording','saving'].includes(c.state))} onClick={()=>void pair()}>{busy?'Preparing…':activePair?'Reset pairing':'Pair cameras'}</button>
- {pairError&&<p role="alert" className="bv-alert">{pairError}</p>}<p className="bv-note">Pairing is available to the host or admin. Resetting invalidates all existing links, not saved recordings.</p></section>}
- {canManage&&<section className="card bv-card"><h2>DJI Action 5 Pro</h2><p>Connect the selected session directly from this Bluetooth-capable Android tablet. Automatic recording arms when the camera and scorebook are ready. No pairing reset needed.</p><div className="bv-flex"><button className="btn btn-primary" disabled={!id||selected?.status==='completed'} onClick={()=>window.dispatchEvent(new CustomEvent('barn-dji-setup',{detail:{event:Number(id)}}))}>Connect DJI to session</button><button className="btn btn-secondary" onClick={()=>window.dispatchEvent(new CustomEvent('barn-dji-setup',{detail:{}}))}>Camera controls / test</button></div><p className="bv-note">Keep the DJI plugged into power and this tablet awake. Minimize controls to keep scoring. Footage remains on the DJI until transferred.</p></section>}
+ <CameraSetup key={id} eventId={id} status={status} canManage={canManage} completed={selected?.status==='completed'}/>
  <section className="card bv-card"><h2>Before play</h2><ul><li>Connect phones to barn Wi-Fi and power.</li><li>Set each angle to show the whole court, ideally landscape and 720p/60 FPS if supported.</li><li>Keep each recording page open with the screen awake.</li><li>Check the Live tab before confirming court positions.</li></ul>{isAdmin&&<Link className="btn btn-secondary" to="/practice">Open test games</Link>}</section>
  </>}
  {tab==='footage'&&<>
+ {coverageError&&<p className="bv-alert" role="alert">{coverageError}</p>}
  {status&&missing.length>0&&<p className="bv-alert" role="alert">{missing.length} completed {missing.length===1?'game has':'games have'} no confirmed saved camera footage. Check the recording devices.</p>}
- <section className="card bv-card"><div className="bv-line"><h2>Game recordings</h2><span>{verified} verified</span></div><div className="bv-filter"><label className="bv-label">Player<input value={filter} onChange={e=>setFilter(e.target.value)} placeholder="Search player"/></label><label className="bv-label">Game<select value={gameFilter} onChange={e=>setGameFilter(e.target.value)}><option value="">All games</option>{games.map((g,i)=><option key={g.sgid} value={g.sgid}>Game {i+1}</option>)}</select></label><label className="bv-label">Camera angle<select value={angle} onChange={e=>setAngle(e.target.value)}><option value="">All angles</option>{angles.map(a=><option key={a}>{a}</option>)}</select></label></div>
+ <section className="card bv-card"><div className="bv-line"><h2>Game recordings</h2><span>{verified} verified</span></div><div className="bv-filter"><label className="bv-label">Player<input value={filter} onChange={e=>setFilter(e.target.value)} placeholder="Search player"/></label><label className="bv-label">Game<select value={gameFilter} onChange={e=>setGameFilter(e.target.value)}><option value="">All games</option>{games.map((g,i)=><option key={g.sgid} value={g.sgid}>Game {i+1} — {g.team1.join(' & ')} vs {g.team2.join(' & ')}</option>)}</select></label><label className="bv-label">Camera angle<select value={angle} onChange={e=>setAngle(e.target.value)}><option value="">All angles</option>{angles.map(a=><option key={a}>{a}</option>)}</select></label></div>
  <div className="bv-flex" style={{marginTop:10}}><a className="btn btn-primary" href={watchUrl('footage',id)}>Open video library</a><Link className="btn btn-secondary" to={id?'/history/'+id:'/history'}>Results</Link></div></section>
  {matching.length?matching.map(g=>{const takes=clips.filter(c=>c.sgid===g.sgid&&(!angle||c.camera_name===angle));const marks=markers.filter(m=>m.sgid===g.sgid);return <article className="card bv-card bv-game" key={g.sgid}><div className="bv-line"><strong>Game {games.indexOf(g)+1}</strong><span>{g.team1score!=null&&g.team2score!=null?g.team1score+' – '+g.team2score:g.status==='in_progress'?'Live':'Not scored'}</span></div><div>{g.team1.join(' & ')} vs {g.team2.join(' & ')}</div>
- {takes.length?takes.map(c=><div className="bv-clip" key={c.clip}><div className="bv-line"><strong>{c.camera_name||'Court camera'}</strong><small>{c.status==='verified'?'Cloud verified':c.status==='recording'?'Recording reported':c.status==='local'?'On recording device':c.status==='error'?'Transfer / recording needs attention':c.status}</small></div>{c.duration_ms!=null&&<small>Clip length {stamp(c.duration_ms/1000)}</small>}{clipWarning(c,g)&&<p role="alert" className="bv-alert">{clipWarning(c,g)}</p>}{c.status==='verified'&&<a className="btn btn-primary" href={watchUrl('footage',id,c)}>Play recording</a>}{marks.length>0&&c.status==='verified'&&<div className="bv-markers">{marks.map(m=>{const at=timestamp(m,c);return at!==null?<a key={m.marker} className="btn btn-secondary" href={watchUrl('footage',id,c,at)}>{stamp(at)} · {m.player||'All players'} · {m.kind}</a>:null})}</div>}</div>):<p className={gameFinished(g)&&status?'bv-alert':'bv-note'}>No camera clip reported for this game.</p>}
+ {takes.length?takes.map(c=><div className="bv-clip" key={c.clip}><div className="bv-line"><strong>{c.camera_name||'Court camera'}</strong><small>{c.status==='verified'?'Cloud verified':c.status==='recording'?'Recording reported':c.status==='local'?'On recording device':c.status==='error'?'Transfer / recording needs attention':c.status}</small></div>{c.duration_ms!=null&&<small>Clip length {stamp(c.duration_ms/1000)}</small>}<p className={/Partial|Short|unconfirmed/.test(coverage(c,g))?'bv-alert':'bv-note'}>{coverage(c,g)}</p>{c.status==='verified'&&<a className="btn btn-primary" href={watchUrl('footage',id,c)}>Play recording</a>}{marks.length>0&&c.status==='verified'&&<div className="bv-markers">{marks.map(m=>{const at=markerPosition(m.tapped,c);return at!==null?<a key={m.marker} className="btn btn-secondary" href={watchUrl('footage',id,c,at)}>{stamp(at)} · {m.player||'All players'} · {m.kind}</a>:null})}</div>}</div>):<div>
+   <p className={gameFinished(g)&&status&&!scoreOnly(g)?'bv-alert':'bv-note'}>{scoreOnly(g)?'Score only · excluded from video stats':angle?'No recording for this angle.':'No camera clip reported for this game.'}</p>
+   {status&&canManage&&gameFinished(g)&&!clips.some(c=>c.sgid===g.sgid)&&<button className="btn btn-secondary" disabled={marking!==undefined} onClick={()=>void markGame(g.sgid,!scoreOnly(g))}>{scoreOnly(g)?'Undo score only':'Mark score only'}</button>}
+ </div>}
  {marks.length>0&&<details><summary>{marks.length} court events</summary>{marks.map(m=><div className="bv-row" key={m.marker}>{m.player||'All players'} · {m.kind} · {new Date(m.tapped).toLocaleTimeString('en-US',{timeZone:tz,hour:'numeric',minute:'2-digit',second:'2-digit'})}</div>)}</details>}
  </article>}):<section className="card bv-card bv-empty"><Film size={34}/><p>No games match this session and filter.</p></section>}
  </>}
  {tab==='analytics'&&<>
- <section className="card bv-card"><h2>Video review</h2><p>Review a recorded game, identify players using the confirmed starting positions, and record or import verified shot statistics. One set of stats per game prevents counting the same rally twice from multiple angles.</p><a className="btn btn-primary bv-big" href={watchUrl('analytics',id)}><ChartNoAxesCombined size={22}/> Open video review</a><p className="bv-note">Automatic ball tracking is not connected yet. Review and imported statistics are separate from official scores and BAR ratings.</p></section>
+ <section className="card bv-card"><h2>Video review</h2>{id==='22'&&<p>Reviewed rallies include third shots, targeting, pace and replay corrections.</p>}<p>Review a recorded game, identify players using the confirmed starting positions, and record or import verified shot statistics. One set of stats per game prevents counting the same rally twice from multiple angles.</p><a className="btn btn-primary bv-big" href={watchUrl('analytics',id)}><ChartNoAxesCombined size={22}/> Open video review</a><p className="bv-note">Automatic ball tracking is not connected yet. Review and imported statistics are separate from official scores and BAR ratings.</p></section>
  <div className="bv-summary"><div className="bv-kpi"><b>{games.length}</b><span>Games</span></div><div className="bv-kpi"><b>{verified}</b><span>Verified clips</span></div><div className="bv-kpi"><b>{markers.length}</b><span>Court events</span></div></div>
  <section className="card bv-card"><h2>Logged court events</h2>{Object.keys(counts).length?<div className="bv-flex">{Object.entries(counts).sort((a,b)=>b[1]-a[1]).map(([kind,n])=><span key={kind} className="bv-count">{kind}: <b>{n}</b></span>)}</div>:<p>No court events logged for this session.</p>}<button className="btn btn-secondary" style={{marginTop:12}} onClick={()=>setTab('footage')}>View timestamps</button></section>
  <section className="card bv-card"><h2>Player performance</h2><p>Official scores, partner/opponent records and BAR ratings remain on BARnalytics.</p><Link className="btn btn-secondary" to="/player-analytics">Open BARnalytics</Link></section>

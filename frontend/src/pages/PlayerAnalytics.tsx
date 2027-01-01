@@ -341,6 +341,7 @@ function Dashboard({games,today}:{games:Game[];today:string}){
   }
   return <div ref={top} className="pa">
     <div className="pa-top"><h1 className="page-title">BARnalytics</h1><Link to="/history">Results ›</Link></div>
+    <div style={{marginBottom:16}}><a className="btn btn-secondary" href="https://barn-court-cam.feynylon16.chatgpt.site/?role=vision&tab=analytics&event=22">Third shots · Targeting · Pace ↗</a> <small>Private replay review · Dec 31</small></div>
     <div className="pa-pair">
       <Picker label="Player" value={person} options={people} set={pick}/>
       <Picker label="Date range" value={range} options={['All time','This month','7 days','30 days','90 days','365 days','Custom']} set={choose}/>
