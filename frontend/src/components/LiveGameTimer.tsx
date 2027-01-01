@@ -1,3 +1,5 @@
+import {getLocalDjiDevices} from '../DjiController';
+import { CountdownOptions, prepareCountdown } from './ServeCountdown';
 import { useMemo, useState, useEffect, useRef, type ReactNode } from 'react';
 import { Link } from 'react-router-dom';
 import { project, rotationPlan } from '../pages/rotation';
@@ -61,10 +63,19 @@ export function OpeningCourt({subGame:g,eventId,apiFetch,canPosition,onConfirmed
   }
   function change(next:MapData) { setError(''); edit(next); }
   async function confirm() {
+    if (busy) return;
+    const expected=new Set<string>(getLocalDjiDevices(eventId));
+    const count = !saved && !g.startedat ? prepareCountdown(async()=>{
+      if(eventId.startsWith('test-'))return true;
+      const {cameras}=await apiFetch<{cameras:{device:string,online:boolean,state:string,sgid:number|null}[]}>(
+        '/api/games/'+eventId+'/vision/status',{cache:'no-store',signal:AbortSignal.timeout(3500)});
+      for(const c of cameras)if(c.online&&['ready','recording','error'].includes(c.state))expected.add(c.device);
+      return [...expected].every(id=>cameras.some(c=>c.device===id&&c.online&&c.state==='recording'&&Number(c.sgid)===Number(g.sgid)));
+    }) : undefined;
     setBusy(true);setError('');
     try {
       const result = await apiFetch<MapData>('/api/games/'+eventId+'/subgame/'+g.sgid+'/opening',{method:'PUT',body:JSON.stringify(map)});
-      setLocal(result);edit(undefined);onSaved?.(result);if(!saved && result.confirmedAt)onConfirmed(result.confirmedAt);
+      setLocal(result);edit(undefined);onSaved?.(result);if(!saved && result.confirmedAt){count?.();onConfirmed(result.confirmedAt);}
     } catch(e) { setError(e instanceof Error?e.message:'Could not save positions.'); }
     finally { setBusy(false); }
   }
@@ -110,6 +121,7 @@ export function OpeningCourt({subGame:g,eventId,apiFetch,canPosition,onConfirmed
         {busy?'Backing out…':'Yes, back out'}
       </button>
     </div>:editing?<div>
+      {!saved&&<CountdownOptions disabled={busy}/>}
       <p>{saved?'Editing':'Suggested'} starting spots · Tap a box to swap spots.</p>
       <button disabled={busy} onClick={()=>change({...map,nearTeam:3-map.nearTeam,near:[...map.far].reverse(),far:[...map.near].reverse()})}>Flip camera</button>
       <button disabled={busy} className="save" onClick={confirm}>{busy?'Saving…':saved?'Save corrected positions':record?'Confirm positions & record':'Confirm positions & start'}</button>
