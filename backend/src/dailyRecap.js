@@ -1,5 +1,6 @@
 // Daily recap. No messaging until both the operator and the player enable it.
 const db = require('./db');
+const recapHighlights = import('./recapHighlights.mjs');
 const { requireUser, requireAdmin } = require('./auth');
 const { playerStats } = require('./stats');
 const { sendSmsToUser,pictureStatus } = require('./sms');
@@ -469,7 +470,17 @@ async function desk(req,res,date,action){
     const c=req.body.copy;
     if(!c||!Number.isInteger(c.which)||c.which<0||c.which>7||Object.entries({headline:65,sub:110,quip:110,roast:600}).some(([k,n])=>typeof c[k]!=='string'||c[k].length>n)||!c.headline.trim())
       return res.status(400).json({error:'Check the headline and caption lengths.'});
-    r.copy={manual:true,extraIds:extras.map(p=>p.uid),headline:c.headline,sub:c.sub,quip:c.quip,roast:c.roast,which:c.which};
+    // Only Step 1 can change clips. Carry them forward unchanged through artwork,
+    // scheduling and retries, including clients without the optional field.
+    let highlightLinks;
+    try {
+      const source=(action==='summary'||action==='save') && c.highlightLinks!==undefined ? c.highlightLinks : previous.highlightLinks;
+      highlightLinks=(await recapHighlights).cleanHighlights(source);
+    } catch (e) { return res.status(400).json({error:e.message}); }
+    r.copy={manual:true,highlightLinks,extraIds:extras.map(p=>p.uid),headline:c.headline,sub:c.sub,quip:c.quip,roast:c.roast,which:c.which};
+    // Keep the operator’s previously reviewed selection when they return to
+    // change a clip. The eligibility query still excludes expired opt-ins.
+    if(Array.isArray(previous.selected))r.copy.selected=previous.selected;
     for(const [key,n] of Object.entries({summary:6000,notes:500,scene:350,target:80})){
       if(typeof c[key]==='string')r.copy[key]=c[key].slice(0,n);
     }
@@ -538,7 +549,7 @@ async function desk(req,res,date,action){
     }
   }
   const imageHash=digest(jpg.toString('base64'));
-  const reviewCode=digest([version(),imageHash,r.copy.summary||'',r.copy.roast,players]).slice(0,10).toUpperCase();
+  const reviewCode=digest([version(),imageHash,r.copy.summary||'',r.copy.roast,players,...(r.copy.highlightLinks||[])]).slice(0,10).toUpperCase();
   let followup={};
   if(r.state==='approved'){
     const remaining=action==='send'||action==='additional'?await loadEligible():eligible;
@@ -609,7 +620,8 @@ function mount(app){
       const {view,review,scores}=await prepare(date,false);
       const {rows:[user]}=await db.query(`SELECT SmsOptIn AND PhoneNumber IS NOT NULL AS eligible,
         COALESCE(SmsOptIn AND DailyRecapPhone=PhoneNumber::text,false) AS subscribed FROM Users WHERE UID=$1`,[req.user.uid]);
-      res.set('Cache-Control','no-store').json({...view,...user,enabled:false,published:review?.state==='approved'&&review.scores===scores});
+      const highlightLinks=(await recapHighlights).publishedHighlights(review,scores);
+      res.set('Cache-Control','no-store').json({...view,...user,highlightLinks,enabled:false,published:review?.state==='approved'&&review.scores===scores});
     }catch(e){res.status(500).json({error:'Could not load recap'});}
   });
   app.put('/api/recap',requireUser,async(req,res)=>{
