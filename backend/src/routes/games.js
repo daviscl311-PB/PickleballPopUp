@@ -6,10 +6,12 @@ const { requireUser, requireAdmin } = require("../auth");
 const { playerStats, classify } = require("../stats");
 const projections = require("../projections");
 const {lineupHistoryScope} = require("./lineupHistory");
-const {visionArchive, saveCatalog} = require("./visionArchive");
+const {visionArchive, saveMark, prepareMarks} = require("./visionArchive");
+const media = require("./visionMedia");
 const { parts, venueTz } = require("../tz");
 
 const router = express.Router();
+router.use(media);
 
 // Final scores: whole numbers 0-99 and never a tie (a tie used to be recorded as a Team B win, which corrupted the leaderboard).
 function scoreError(a, b) {
@@ -45,10 +47,6 @@ function prepareVision(){
     .then(()=>db.query('ALTER TABLE BarnVisionClips ADD COLUMN IF NOT EXISTS camera_name text'))
     .then(()=>db.query('ALTER TABLE BarnVisionClips ADD COLUMN IF NOT EXISTS duration_ms integer, ADD COLUMN IF NOT EXISTS interrupted boolean NOT NULL DEFAULT false'))
     .then(()=>db.query('CREATE TABLE IF NOT EXISTS BarnScoreOnly (sgid integer PRIMARY KEY REFERENCES SubGames(sgid) ON DELETE CASCADE)'))
-    .then(()=>db.query(`CREATE TABLE IF NOT EXISTS BarnReplayIndex (
-      uid integer NOT NULL REFERENCES Users(uid) ON DELETE CASCADE,
-      gid integer NOT NULL REFERENCES Games(gid) ON DELETE CASCADE,
-      day date NOT NULL, points jsonb NOT NULL, PRIMARY KEY(uid,gid))`))
     .catch(e=>{visionTables=null;throw e});
 }
 const cameraTokenHash=s=>crypto.createHash('sha256').update(s).digest('hex');
@@ -285,29 +283,36 @@ router.put('/:id/vision/score-only/:sgid',hostOrAdmin,async(req,res)=>{
     res.json({scoreOnly:req.body.value});
   }catch{res.status(503).json({error:'Could not update footage status. Score unchanged.'});}
 });
-// Same signed-in access as individual clips and markers. Pairing credentials
-// do not grant access to a player's archive.
-router.get('/vision/archive', requireUser, async (req, res) => {
-  res.set('Cache-Control', 'private, no-store');
+// Recording access is group-wide for established players. Invitations,
+// event attendance and who tapped the marker don't grant browsing rights.
+async function archiveMember(req,res,next){
+  res.set('Cache-Control','private, no-store');
+  try{
+    if(!await media.isEstablished(req.user))
+      return res.status(403).json({error:'Replays are available to admins and players who have finished a game.'});
+    await prepareVision();
+    await Promise.all([prepareMarkers(),media.prepareMedia(),prepareMarks(db)]);
+    next();
+  }catch{
+    res.status(503).json({error:'The replay library is temporarily unavailable.'});
+  }
+}
+router.get('/vision/archive',requireUser,archiveMember,async(req,res)=>{
   try {
-    await Promise.all([prepareVision(), prepareMarkers()]);
-    res.json(await visionArchive(db, req.user.uid));
+    const [archive,assets]=await Promise.all([visionArchive(db,req.user),media.availableMedia(req.user)]);
+    res.json({...archive,assets});
   } catch {
-    res.status(503).json({error: 'Could not load the replay archive.'});
+    res.status(503).json({error:'Could not load the replay archive.'});
   }
 });
-// The router's mutation middleware has already applied requireUser.
-// Only the authenticated account can populate its own private replay index.
-router.post('/vision/archive', async (req, res) => {
-  res.set('Cache-Control', 'private, no-store');
+// The mutation middleware authenticates the actor before any personal write.
+router.post('/vision/mark',archiveMember,async(req,res)=>{
   try {
-    await Promise.all([prepareVision(), prepareMarkers()]);
-    if (!await saveCatalog(db, req.user.uid, req.body.catalog)) {
-      return res.status(400).json({error: 'Replay index does not match this session.'});
-    }
-    res.json({ok: true});
+    const mark=await saveMark(db,req.user.uid,req.body);
+    if(!mark)return res.status(400).json({error:'Choose a valid game, rally, tag and player.'});
+    res.json(mark);
   } catch {
-    res.status(503).json({error: 'Could not save the replay index.'});
+    res.status(503).json({error:'Could not save this rally. Please try again.'});
   }
 });
 router.get('/:id/vision/status',requireUser,async(req,res)=>{
