@@ -1,4 +1,5 @@
-import {CameraSetup} from '../CameraSetup';
+import {SetupOverlay, useCourtStatus} from '../CourtSetup';
+import {cameraSignal, monitorPath, setupPath} from '../courtStatus';
 import CourtRemote from './CourtRemote';
 import './gameday.css';
 import ProjectedLineup from './ProjectedLineup';
@@ -7,7 +8,7 @@ import { useParams, useLocation, useNavigate, Link } from 'react-router-dom';
 import { useAuth } from '../context/AuthContext';
 import { useNotification } from '../hooks/useApi';
 import { wasPlayed, type Game, type Player, type ChatMessage, type SubGame } from '../types';
-import { Clock, CheckCircle2, Trophy, Trash2, ArrowLeft, MessageSquare, ChevronDown, ChevronUp, Play, Square, Users } from 'lucide-react';
+import { Clock, Settings, CheckCircle2, Trophy, Trash2, ArrowLeft, MessageSquare, ChevronDown, ChevronUp, Play, Square, Users } from 'lucide-react';
 import TeamPickerModal from '../components/TeamPickerModal';
 import ScoreEntryModal from '../components/ScoreEntryModal';
 import LiveGameTimer from '../components/LiveGameTimer';
@@ -167,30 +168,26 @@ function MissedGame({id,players,games,onSaved}:{id:string;players:Player[];games
   </form>
 }
 
-type VisionStatus={cameras?:{device:string,name:string,state:string,online:boolean,primary:boolean,label:string}[],paired:boolean,online:boolean,state:string,label:string,detail:string,sgid:number|null,videoStart:number|null,clips:{clip:string,sgid:number,status:string}[]};
-const cameraSite='https://barn-court-cam.feynylon16.chatgpt.site';
-function VisionPanel({id,compact=false,apiFetch}:{id:string;compact?:boolean;apiFetch:<T=unknown>(path:string,options?:RequestInit)=>Promise<T>}){
-  const [status,setStatus]=useState<VisionStatus|null>(null);
-  useEffect(()=>{
-    let live=true,working=false;
-    async function refresh(){if(working)return;working=true;try{const r=await apiFetch<VisionStatus>('/api/games/'+id+'/vision/status');if(live)setStatus(r)}catch{if(live)setStatus(null)}finally{working=false}}
-    void refresh();const t=setInterval(refresh,2500);return()=>{live=false;clearInterval(t)};
-  },[id,apiFetch]);
-  const cameras=status?.cameras??[], online=cameras.filter(c=>c.online);
-  const recording=online.filter(c=>c.state==='recording').length;
-  const ready=online.filter(c=>c.state==='ready').length;
-  const label=!status?'Checking cameras…':!cameras.length?'No cameras':
-    recording?'● '+recording+'/'+cameras.length+' recording':!online.length?'Cameras offline':
-    online.some(c=>c.state==='saving')?'Saving video':ready?ready+'/'+cameras.length+' ready':'Check cameras';
+function CourtIndicator({id,game}:{id:string;game:SubGame}) {
+  const [setupOpen,setSetup]=useState(false);
+  const status=useCourtStatus(id);
+  const cameras=status?.cameras??[];
+  const current=game.opening?.confirmedAt && game.startedat ? game.sgid : undefined;
+  const signals=cameras.map(c=>cameraSignal(c,current));
+  const count=(tone:string)=>signals.filter(s=>s.tone===tone).length;
+  const recording=count('recording');
+  const ready=count('ready');
+  const label=status===undefined?'Checking cameras…':!status?'Camera status unavailable':!cameras.length?'No cameras':
+    recording?recording+'/'+cameras.length+' recording':ready?ready+'/'+cameras.length+' ready':
+    cameras.some(c=>c.online&&c.state==='saving')?'Saving video':'Check cameras';
   const allReady=cameras.length>0&&(recording===cameras.length||ready===cameras.length);
-  const liveView=cameraSite+'/?role=monitor';
-  if(compact)return <div role="status" style={{fontSize:15,color:allReady?'#bef36d':'#ffda90'}}><b>BARn Vision · {label}</b>{cameras.length?' · '+online.length+' online':''} <a href={liveView} target="_blank" rel="noopener noreferrer" style={{color:'inherit',textDecoration:'underline'}}>Live view</a></div>;
-  return <div style={{margin:'12px 0',display:'grid',gap:9}}>
-    <CameraSetup key={id} eventId={id} status={status} canManage/>
-    <div style={{display:'flex',gap:8,flexWrap:'wrap'}}>
-      <a className="btn btn-secondary" href={liveView} target="_blank" rel="noopener noreferrer">Watch live</a>
-      <a className="btn btn-secondary" href={cameraSite+'/?role=clips'} target="_blank" rel="noopener noreferrer">Saved videos</a>
-    </div>
+  return <div style={{display:'flex',alignItems:'center',justifyContent:'center',flexWrap:'wrap',gap:12,fontSize:15}}>
+    <b role="status" style={{color:allReady?'#bef36d':'#ffda90'}}>{label}</b>
+    <a href={monitorPath(id)} target="_blank" rel="noopener noreferrer" style={{textDecoration:'underline'}}>Live view</a>
+    <button className="btn btn-secondary cs-event-link" type="button" aria-haspopup="dialog" onClick={()=>setSetup(true)}>
+      <Settings size={16}/> Court Setup
+    </button>
+    {setupOpen&&<SetupOverlay id={id} status={status} source="game" returnToGame={()=>setSetup(false)}/>}
   </div>;
 }
 
@@ -362,7 +359,7 @@ export default function EventDetail() {
     const manage=canRun&&!isCompleted;
     return <>
       <CourtRemote onBackedOut={manage&&isInProgress?onBackedOut:undefined} key={id} id={id!} games={subGames} user={username || ''} request={apiFetch} exit={()=>navigate(route.pathname,{replace:true})}
-        setup={manage?<VisionPanel id={id!} apiFetch={apiFetch}/>:undefined}
+        manage={manage}
         chooseTeams={manage&&isInProgress&&!activeSubGame&&players.length>=2?()=>setShowTeamPicker(true):undefined}
         endGame={isAdmin&&activeSubGame?()=>setScoringSubGame(activeSubGame):undefined}/>
       {manage&&isInProgress&&!activeSubGame&&showTeamPicker&&<TeamPickerModal players={players} eventId={id!} apiFetch={apiFetch}
@@ -434,7 +431,7 @@ export default function EventDetail() {
     return (
       <>
         <div style={{position:"fixed",top:12,left:12,zIndex:1001}}>{remoteLink}</div>
-        <LiveGameTimer onBackedOut={canRun&&isInProgress?onBackedOut:undefined} canPosition={canRun} players={players} games={subGames} subGame={activeSubGame} eventId={id!} apiFetch={apiFetch} onEndGame={isAdmin ? () => setScoringSubGame(activeSubGame) : undefined} isAdmin={isAdmin} vision={canRun?<VisionPanel id={id!} compact apiFetch={apiFetch}/>:undefined} />
+        <LiveGameTimer onBackedOut={canRun&&isInProgress?onBackedOut:undefined} canPosition={canRun} players={players} games={subGames} subGame={activeSubGame} eventId={id!} apiFetch={apiFetch} onEndGame={isAdmin ? () => setScoringSubGame(activeSubGame) : undefined} isAdmin={isAdmin} vision={canRun?<CourtIndicator id={id!} game={activeSubGame}/>:undefined} />
         {scoringSubGame?.sgid === activeSubGame.sgid && (
           <ScoreEntryModal key={activeSubGame.sgid}
             subGame={scoringSubGame}
@@ -456,7 +453,11 @@ export default function EventDetail() {
         <ArrowLeft size={14} /> Back to Events
       </button>
 
-      {remoteLink}
+      <div style={{display:'flex',gap:8,flexWrap:'wrap'}}>
+        {canRun&&!isCompleted&&<Link className="btn btn-secondary cs-event-link" to={setupPath(id!)}><Settings size={17}/> Court Setup</Link>}
+        {remoteLink}
+        {isCompleted&&<Link className="btn btn-primary" to={'/barn-vision?event='+id}>Watch replays</Link>}
+      </div>
       </div>
       {/* Header */}
       <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'flex-start', marginBottom: 20, flexWrap: 'wrap', gap: 10 }}>
@@ -497,7 +498,7 @@ export default function EventDetail() {
 
       {isScheduled && new Set(players.map(p=>p.username??p.Username).filter(Boolean)).size>=4 &&
         <details className="gd-disclosure"><summary>Preview projected lineup</summary><ProjectedLineup id={id!} players={players} games={played} live={false} canRun={canRun} reload={load}/></details>}
-      {canRun&&!isCompleted&&<details className="gd-disclosure gd-camera"><summary>Camera setup · optional</summary><VisionPanel id={id!} apiFetch={apiFetch}/></details>}
+
 
       {/* Stats bar */}
       {(isInProgress || isCompleted) && (

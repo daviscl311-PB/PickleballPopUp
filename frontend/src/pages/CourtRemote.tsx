@@ -1,4 +1,7 @@
-import {useEffect,useRef,useState,type ReactNode} from 'react';
+import {useEffect,useRef,useState} from 'react';
+import {Settings} from 'lucide-react'
+import {SetupOverlay} from '../CourtSetup'
+import {cameraSignal, type CourtStatus} from '../courtStatus'
 import {Link,useLocation,useNavigate} from 'react-router-dom'
 import {useAuth} from '../context/AuthContext'
 import {useApi} from '../hooks/useApi'
@@ -10,11 +13,9 @@ import type {Game as PastGame} from './analytics'
 import {project} from './rotation'
 import {videoClock,type CameraStatus,type VideoSync} from './videoClock'
 
-type RemoteStatus=CameraStatus & {cameras?:{
-  device:string,name:string,online:boolean,state:string,sgid:number|string|null,label:string,detail:string
-}[]}
+type RemoteStatus=CameraStatus & CourtStatus
 type Mark={player?:string|null,marker:string,sgid:number,kind:string,tapped:number,video:number|null,mine:boolean,removed?:boolean}
-type Props={id:string,user:string,games:SubGame[],setup?:ReactNode,onBackedOut?:(sgid:number)=>void,chooseTeams?:()=>void,endGame?:()=>void,request:<T>(path:string,opts?:RequestInit)=>Promise<T>,exit:()=>void}
+type Props={id:string,user:string,games:SubGame[],manage?:boolean,onBackedOut?:(sgid:number)=>void,chooseTeams?:()=>void,endGame?:()=>void,request:<T>(path:string,opts?:RequestInit)=>Promise<T>,exit:()=>void}
 const kinds=['Body Bag','Net Cord','Outburst','Great Rally','Winner','Replay']
 const colors=['#ff9476','#c5f572','#ffcb65','#8ee8db','#a3cbff','#d5bbff']
 function clock(ms:number){
@@ -49,13 +50,17 @@ const style=`
 #court a{color:#a2f4b5}
 #court label,#court p{display:block;margin:8px 0;overflow-wrap:anywhere}
 .dji-native-launch{display:none!important}
-#court .camera-list{display:flex;gap:6px;flex-wrap:wrap}
-#court .camera-list span{flex:1 1 130px;min-width:0;overflow-wrap:anywhere;padding:7px 10px;background:#172e31;border-radius:8px;font-size:14px}
-#court .camera-list b{display:block;margin-top:2px}
-#court .lens .card{background:#172e31;color:white;overflow-wrap:anywhere}
-#court .lens strong{font-size:16px}
-#court .lens a{background:#233a3c;color:#bcffda}
-#court .lens button{background:#365659}
+#court .court-hardware{display:flex;gap:7px;align-items:center}
+#court .camera-list{display:flex;gap:6px;align-items:center;flex:1;min-width:0;flex-wrap:wrap}
+#court .camera-list>div{color:#c7d9dc;padding:6px 8px;min-width:0;overflow-wrap:anywhere;background:#172e31;border:1px solid #284346;border-radius:8px;font-size:13px;line-height:1.35}
+#court .camera-list b{font-weight:600;color:#f4f7f7}
+#court .camera-list [data-tone=recording]{color:#ffa199}
+#court .camera-list [data-tone=ready]{color:#c5f572}
+#court .camera-list [data-tone=check]{color:#ffcf83}
+#court .camera-list span:before{content:'●';display:inline-block;margin-right:5px;font-size:10px;vertical-align:1px}
+#court .camera-list small{display:block;font-size:13px;margin-top:3px}
+#court .camera-list .repair{min-height:44px;padding:6px 10px;color:#ffda90;margin:4px 0 0 4px;font-size:14px}
+#court .gear{flex:none;display:grid;place-items:center;width:46px}
 #court .positions{text-align:center;border-top:1px solid #355254}
 #court .positions summary{min-height:40px;text-align:left}
 #court .positions .opening{margin:0 auto}
@@ -64,7 +69,7 @@ const style=`
 #court .finish{background:#513326;color:#ffdfbc}
 @media(orientation:landscape) and (max-height:550px){#court .pad{grid-template-columns:repeat(3,1fr)}#court .pad button{min-height:66px}#court section{gap:5px}}
 `
-export default function CourtRemote({id,user,games:incoming,request,exit,setup,onBackedOut,chooseTeams,endGame}:Props){
+export default function CourtRemote({id,user,games:incoming,request,exit,manage,onBackedOut,chooseTeams,endGame}:Props){
   const test=id.startsWith('test-')
   const key='court.v1.'+id+'.'+user, url='/api/games/'+id+'/markers'
   const [now,setNow]=useState(Date.now), delta=useRef(0)
@@ -174,23 +179,28 @@ export default function CourtRemote({id,user,games:incoming,request,exit,setup,o
     <div className="row"><small>{active?'Game '+gameNo(Number(active.sgid)):'Waiting for a game to start'}</small>
     <small>{sync}{pending.length?' · '+pending.length+' pending':''}</small></div>
     {!test&&<>
-      <div className="row"><b>BARn Vision</b>
-        {setup&&<><button aria-expanded={setupOpen} onClick={()=>toggleSetup(!setupOpen)}>{setupOpen?'Close setup':'Phone setup'}</button>
-          <button onClick={()=>window.dispatchEvent(new CustomEvent('barn-dji-setup',{detail:{event:Number(id)}}))}>DJI controls</button></>}
+      <div className="court-hardware">
+        <div role="status" className="camera-list" aria-label="Camera status">
+          {!fresh?<small>{statusTime===0?'Checking cameras…':'Camera status unavailable. Check each camera.'}</small>:!cameras.length?<small>No cameras connected. You can still play and score.</small>:cameras.map(c=>{
+            const signal=cameraSignal(c,confirmed?active?.sgid:undefined)
+            const dji=c.transport==='dji'
+            return <div key={c.device} data-tone={signal.tone} title={[c.label,c.detail].filter(Boolean).join(' · ')}>
+              <span><b>{c.name}</b> · {signal.label}</span>
+              {c.online&&c.state==='error'&&c.detail&&<small>{c.detail}</small>}
+              {manage&&signal.repair&&<button className="repair" type="button" aria-label={'Reconnect '+c.name}
+                onClick={()=>dji?window.dispatchEvent(new CustomEvent('barn-dji-setup',{detail:{event:Number(id),device:c.device}})):toggleSetup(true)}>
+                Reconnect
+              </button>}
+            </div>
+          })}
+        </div>
+        {manage&&<button type="button" className="gear" aria-label="Court Setup" aria-haspopup="dialog" title="Court Setup" onClick={()=>toggleSetup(true)}>
+          <Settings size={21}/>
+        </button>}
       </div>
-      <div role="status" className="camera-list">
-        {!fresh?<small>{statusTime===0?'Checking camera connections…':'Camera status unavailable. Check each camera.'}</small>:!cameras.length?<small>No cameras connected. You can still play and score.</small>:cameras.map(c=>{
-          const recording=c.online&&c.state==='recording'&&confirmed&&String(c.sgid)===String(active?.sgid)
-          const ready=c.online&&c.state==='ready'&&!confirmed
-          const label=!c.online||c.state==='offline'?'Offline':recording?'● Recording':c.state==='recording'?'Check game ID':
-            ready?'Ready':c.state==='ready'?'Awaiting recording':c.state==='saving'?'Saving':c.state==='error'?'Needs attention':'Waiting'
-          return <span key={c.device} title={[c.label,c.detail].filter(Boolean).join(' · ')}>{c.name}
-            <b style={{color:recording?'#ff9d99':ready?'#c5f572':'#ffcf83'}}>{label}</b>{c.online&&c.state==='error'&&c.detail&&<small>{c.detail}</small>}</span>
-        })}
-      </div>
-      {setup&&setupOpen&&<div className="lens">{setup}</div>}
+      {manage&&setupOpen&&<SetupOverlay id={id} status={fresh?vision:statusTime===0?undefined:null} source="Court Remote" returnToGame={()=>toggleSetup(false)}/>}
       {!active&&chooseTeams&&<button onClick={chooseTeams}>Choose teams for next game</button>}
-      {active&&setup&&<details className="positions" key={active.sgid} open={!confirmed}>
+      {active&&manage&&<details className="positions" key={active.sgid} open={!confirmed}>
         <summary>{confirmed?'Review or correct positions':'Set positions · use the main camera view'}</summary>
         <small>{confirmed?'Corrections keep the same recording.':'Confirm once to start the clock and all ready cameras. Check each camera before serving.'}</small>
         <OpeningCourt record onBackedOut={onBackedOut} subGame={active} eventId={id} apiFetch={request} canPosition onConfirmed={()=>toggleSetup(false)}
@@ -198,7 +208,7 @@ export default function CourtRemote({id,user,games:incoming,request,exit,setup,o
       </details>}
       {confirmed&&endGame&&<button className="finish" onClick={endGame}>End game · save score to stop cameras</button>}
     </>}
-    {active&&!confirmed&&!setup&&<small>Waiting for starting positions to be confirmed.</small>}
+    {active&&!confirmed&&!manage&&<small>Waiting for starting positions to be confirmed.</small>}
     {warning&&<b role="alert">{warning}</b>}
     {active&&<>
       <div className="teams">{[active.team1,active.team2].map((team,i)=><div key={i}>
