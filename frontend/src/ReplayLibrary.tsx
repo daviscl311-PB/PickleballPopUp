@@ -1,234 +1,261 @@
-import {useCallback,useEffect,useMemo,useRef,useState} from 'react';
-import {CalendarDays,Play,Clapperboard,ChevronDown,ChartNoAxesCombined,Users,Bookmark,StretchHorizontal,Tag,Flame,Radio,Timer,Film,RefreshCw,X,Trophy,Maximize2,SkipForward,SkipBack} from 'lucide-react';
+import {useLayoutEffect,useMemo,useRef,useState,type ReactNode} from 'react';
+import {Link,useLocation,useNavigate,useSearchParams} from 'react-router-dom';
+import {ArrowDownWideNarrow,CalendarDays,ChartNoAxesCombined,ChevronDown,Clapperboard,Film,Flame,Play,Radio,Tag,Trophy,Users,X} from 'lucide-react';
 import {assemble,selectItems,type ArchiveEvent,type Catalog,type Item,type Filter} from './visionArchive';
+import FootagePlayer from './FootagePlayer';
 
-export const replayOrigin='https://barn-rally-replay.feynylon16.chatgpt.site';
-export const cameraOrigin='https://barn-court-cam.feynylon16.chatgpt.site';
-const book='https://pickleball-gqua.onrender.com';
-export const tagOptions=[['Body Bag','Body Bags'],['Great Rally','Great Rallies'],['Net Cord','Net Cords'],['Winner','Winners'],['Outburst','Outbursts'],['Replay','Replays'],['ATP','ATPs'],['Great Get','Great Gets'],['Saved','Favorites']];
-const plural=(v:string)=>tagOptions.find(a=>a[0]===v)?.[1]??v;
-const fmt=(stamp:string,month=false)=>new Date(stamp+(month?'-01':'')+'T12:00:00Z').toLocaleDateString('en-US',{timeZone:'UTC',month:'long',...(!month?{day:'numeric'}:{}),year:'numeric'});
-const size=(n:number,t:string)=>n+' '+t+(n===1?'':'s');
-const title=(s:string)=>s.replace(/^\w/,c=>c.toUpperCase());
-const team=(g:Item['game'])=>g.team1.map(title).join(' & ')+' vs '+g.team2.map(title).join(' & ');
-const pointName=(it:Item)=>'G'+it.game.number+(it.point?' · Rally '+it.point.rally:it.at!==undefined?' · '+time(it.at):'');
-function time(sec:number){return Math.floor(sec/60)+':'+String(Math.floor(sec%60)).padStart(2,'0')}
-const groupBy=<T,>(a:T[],key:(r:T)=>string)=>{const map=new Map<string,T[]>();for(const r of a){const k=key(r);if(!map.has(k))map.set(k,[]);map.get(k)!.push(r)}return [...map.values()]};
-type Page='replays'|'highlights'|'analytics';
-type Props={direct?:boolean,tools?:React.ReactNode,events:ArchiveEvent[],catalogs:Catalog[],initial?:URLSearchParams,here?:boolean,liveId?:number,onManage?:string,onUpdate?:()=>void,notice?:string,loading?:boolean};
-export function startLink(group:Item[],item:Item,here=false,embed=false){
- const root=here?location.origin:replayOrigin;
- if(item.point){
-   const p=new URLSearchParams({event:String(item.event.id),play:'1'});
-   if(embed)p.set('embed','1');
-   const seq=group.filter(x=>x.event.id===item.event.id&&x.point).map(x=>x.point!.index);
-   const q=new URLSearchParams({q:seq.join(','),start:String(item.point.index)});
-   return root+'/?'+p+'#queue?'+q;
- }
- const p=new URLSearchParams({role:'vision',tab:embed?'player':'footage',event:String(item.event.id),clip:item.clip!.clip,autoplay:'1'});
- if(item.at!=null){p.set('at',String(item.at));p.set('moment','1')}
- return cameraOrigin+'/?'+p;
-}
-function Watch({items,focus,here,close}:{items:Item[],focus:Item,here:boolean,close:()=>void}){
- const [pos,setPos]=useState(Math.max(0,items.indexOf(focus)));
- const frame=useRef<HTMLIFrameElement>(null);
- const [ok,setReady]=useState(false);
- const [wait,setWait]=useState(false);
- const [height,setHeight]=useState(650);
- const item=items[pos]??focus;
- // Keep a single decoder alive for neighboring points. Only replace the
- // document when moving to a different recording.
- const block=useMemo(()=>{
-  const same=(o:Item)=>o?.point&&item.point&&o.event.id===item.event.id;
-  let lo=pos,hi=pos;
-  while(lo>0&&same(items[lo-1]))lo--;
-  while(hi+1<items.length&&same(items[hi+1]))hi++;
-  return {lo,hi,list:items.slice(lo,hi+1)};
- },[items,pos,item]);
- const [entry,setEntry]=useState(focus);
- const playerSrc=startLink(block.list,entry,here,true);
- const origin=new URL(playerSrc).origin;
- const goto=useCallback((i:number)=>{
-  if(!items[i])return;
-  if(items[i].point&&i>=block.lo&&i<=block.hi&&ok){
-   frame.current?.contentWindow?.postMessage({type:'barn:seek',index:items[i].point!.index},origin);
-  }else{setEntry(items[i]);setReady(false);setWait(false)}
-  setPos(i);
- },[items,block.lo,block.hi,ok,origin]);
- useEffect(()=>{
-  if(ok)return;
-  const t=setTimeout(()=>setWait(true),5500);return()=>clearTimeout(t);
- },[ok,playerSrc]);
- useEffect(()=>{
-  function receive(ev:MessageEvent){
-   if(ev.source!==frame.current?.contentWindow||ev.origin!==origin)return;
-   const m=ev.data;
-   if(m?.type==='barn:raw-ready'||m?.type==='barn:ready'){setReady(true);setWait(false)}
-   if(m?.type==='barn:resize'&&Number.isFinite(m.height))setHeight(Math.max(360,Math.min(m.height,1600)));
-   if(m?.type==='barn:playing'){
-    const idx=items.findIndex((r,i)=>i>=block.lo&&i<=block.hi&&r.point?.index===m.index);
-    if(idx>=0)setPos(idx);
-   }
-   if(m?.type==='barn:ended'||m?.type==='barn:raw-ended')goto(block.hi+1);
+export const tagOptions=[
+  ['Body Bag','Body Bags'],['Great Rally','Great Rallies'],['Great Get','Great Gets'],['ATP','ATPs'],
+  ['Winner','Winners'],['Net Cord','Net Cords'],['Outburst','Outbursts'],['Replay','Replays'],['Saved','Favorites']
+];
+const tabs=[['replays','Games',Clapperboard],['highlights','Highlights',Flame],['analytics','Analytics',ChartNoAxesCombined]] as const;
+type Tab=typeof tabs[number][0];
+type Props={
+  events:ArchiveEvent[]; catalogs:Catalog[]; initial?:URLSearchParams; liveId?:number;
+  editing?:boolean; onManage?:string; onUpdate?:()=>void; notice?:string; loading?:boolean; tools?:ReactNode;
+  onTag:(item:Item)=>void; onFavorite:(item:Item)=>void;
+};
+type Queue={ids:string[]; first:string};
+const name=(s:string)=>s.trim().replace(/^./,x=>x.toUpperCase());
+const matchup=(g:Item['game'])=>[g.team1,g.team2].map(t=>t.map(name).join(' & ')).join(' vs ');
+const quantity=(n:number,noun:string)=>n.toLocaleString('en-US')+' '+(n===1?noun:noun==='rally'?'rallies':noun+'s');
+const time=(seconds:number)=>{const s=Math.round(seconds);return Math.floor(s/60)+':'+String(s%60).padStart(2,'0')};
+const date=(d:string,short=false)=>{
+  const value=new Date(d+(d.length===7?'-01':'')+'T12:00:00Z');
+  return Number.isFinite(+value)?value.toLocaleDateString('en-US',{month:short?'short':'long',year:'numeric',day:d.length>7?'numeric':undefined,timeZone:'UTC'}):d;
+};
+const unique=(values:string[])=>[...new Set(values.filter(Boolean))];
+function group(rows:Item[],by:(item:Item)=>number|string){
+  const groups=new Map<string|number,Item[]>();
+  for(const row of rows){
+    const key=by(row);
+    if(!groups.has(key))groups.set(key,[]);
+    groups.get(key)!.push(row);
   }
-  window.addEventListener('message',receive);return()=>window.removeEventListener('message',receive);
- },[items,block.lo,block.hi,goto,origin]);
- const box=useRef<HTMLDivElement>(null);
- useEffect(()=>{box.current?.scrollIntoView({block:'start'});box.current?.focus({preventScroll:true})},[]);
- const link=startLink(block.list,item,here);
- return <div className="bvWatch" ref={box} tabIndex={-1}>
-  <div className="bvTools">
-   <button onClick={close}><X/>Close player</button>
-   <span>{pos+1} / {items.length}</span>
-   <a href={link} target="_blank" rel="noreferrer"><Maximize2/>Open player</a>
-  </div>
-  {wait&&!ok&&<p className="bvCall" role="status">If the private video didn’t load, <a href={link} target="_blank" rel="noreferrer">open the player directly</a> to sign in.</p>}
-  <iframe ref={frame} className={item.point?'bvFrame':'bvFrame bvRaw'} title="BARn Vision replay player" src={playerSrc} allow="fullscreen; autoplay" allowFullScreen style={item.point?{height}:undefined}/>
-  <div className="bvFoot"><button className="bvSmall" aria-label="Previous result" disabled={!pos} onClick={()=>goto(pos-1)}><SkipBack/></button>
-    <div><strong>{pointName(item)} · {fmt(item.event.day)}</strong><small>{team(item.game)}</small></div>
-    <button className="bvSmall" aria-label="Next result" disabled={pos+1>=items.length} onClick={()=>goto(pos+1)}><SkipForward/></button></div>
- </div>
+  return [...groups.values()];
 }
-const playersOf=(row:Item)=>[...row.game.team1,...row.game.team2];
-function Picker({label,value,items,onChange,icon}:{label:string,value:string,items:[string,string][],onChange:(s:string)=>void,icon:React.ReactNode}){
- return <label className="bvSelect" data-active={!!value}>{icon}<span>{items.find(([k])=>k===value)?.[1]||value||label}</span><ChevronDown/>
- <select aria-label={label} value={value} onChange={e=>onChange(e.currentTarget.value)}>{!items.some(([k])=>k===value)&&value&&<option value={value}>{value}</option>}{items.map(([k,t])=><option key={k} value={k}>{t}</option>)}</select></label>
+const gamesOf=(rows:Item[])=>group(rows,r=>r.event.id+'-'+r.game.sgid);
+const playable=(r:Item)=>r.point?r.point.available!==false:!!r.clip&&r.clip.available!==false;
+const countShots=(list:Item[])=>list.reduce((sum,r)=>sum+(r.point?.shots??0),0);
+const highlights=(r:Item)=>r.labels.map(l=>l.kind+(l.player?' · '+name(l.player):'')).join(' / ');
+
+type Option=[string,string];
+function Picker({label,icon,items,value,change}:{label:string,icon:ReactNode,items:Option[],value:string,change:(value:string)=>void}){
+  const active=items.find(([key])=>key===value);
+  return <label className="bvSelect" data-active={!!value}>{icon}<span>{active?.[1]||value}</span><ChevronDown/>
+    <select value={value} aria-label={label} onChange={e=>change(e.currentTarget.value)}>
+      {!active&&<option value={value}>{value}</option>}
+      {items.map(([key,title])=><option key={key} value={key}>{title}</option>)}
+    </select>
+  </label>;
 }
-export default function Library({direct:external=false,tools,events,catalogs,initial,here=false,liveId,onManage,onUpdate,notice,loading}:Props){
- const startTab=initial?.get('tab');
- const [tab,setTab]=useState<Page>(startTab==='analytics'?'analytics':startTab==='highlights'||initial?.get('tag')?'highlights':'replays');
- const [choice,setChoice]=useState<Filter>(()=>({event:Number(initial?.get('event'))||undefined,month:initial?.get('month')||'',day:initial?.get('day')||'',player:initial?.get('player')?.toLowerCase()||'',tag:initial?.get('tag')||'',longest:initial?.get('sort')==='longest'}));
- const [limit,setLimit]=useState(30);
- const [watch,play]=useState<{items:Item[],focus:Item,sequence:number}|null>(null);
- const opener=useRef<HTMLElement|null>(null);
- const [expanded,expand]=useState('');
- const all=useMemo(()=>assemble(events,catalogs),[events,catalogs]);
- const data=useMemo(()=>selectItems(all,{...choice,highlights:tab==='highlights'}),[all,choice,tab]);
- const days=[...new Set(all.map(r=>r.event.day))].sort().reverse();
- const months=[...new Set(days.map(d=>d.slice(0,7)))];
- const uniquePlayers=[...new Set(all.flatMap(playersOf).map(s=>s.trim().toLowerCase()).filter(Boolean))].sort();
- const parts=groupBy(data,r=>String(r.event.id));
- const matches=groupBy(data,r=>r.event.id+'-'+r.game.sgid);
- const filtered=!!(choice.player||choice.tag||choice.day||choice.month||choice.longest||choice.event);
- const individual=tab==='highlights'||!!choice.tag||!!choice.longest;
- const editing=!!watch;
- const start=(list:Item[],focus=list[0])=>{
-  if(!focus)return;
-  if(external){
-   const target=new URL(replayOrigin);
-   target.searchParams.set('library','1');target.searchParams.set('from','scorebook');
-   const params=new URLSearchParams(location.search);
-   for(const key of ['month','day','tag','event','player','sort','tab']){const value=params.get(key);if(value)target.searchParams.set(key,value)}
-   target.hash='watch?first='+focus.id+'&items='+list.map(r=>r.id).join(',');
-   location.assign(target.href);return;
+
+export default function Library({events,catalogs,liveId,editing,onManage,onUpdate,notice,loading,onTag,onFavorite,tools}:Props){
+  const [params,setParams]=useSearchParams();
+  const navigate=useNavigate();
+  const location=useLocation();
+  const [expanded,expand]=useState('');
+  const [limit,setLimit]=useState(30);
+  const trigger=useRef('');
+  const scroll=useRef(0);
+  const wasWatching=useRef(false);
+  const all=useMemo(()=>assemble(events,catalogs),[events,catalogs]);
+  const byId=useMemo(()=>new Map(all.map(item=>[item.id,item])),[all]);
+  const player=params.get('player')?.trim().toLowerCase()||'';
+  const event=Number(params.get('event'))||undefined;
+  const month=params.get('month')||'';
+  const day=params.get('day')||'';
+  const queryTag=params.get('tag')||'';
+  const tag=tagOptions.find(pair=>pair.some(v=>v.toLowerCase()===queryTag.toLowerCase()))?.[0]||queryTag;
+  const longest=params.get('sort')==='longest';
+  const tab:Tab=params.get('tab')==='analytics'?'analytics':params.get('tab')==='highlights'||tag?'highlights':'replays';
+  const highlightsOnly=tab==='highlights'||tab==='analytics'&&params.get('scope')==='highlights';
+  const filter:Filter={player,event,day,month,tag,longest,highlights:highlightsOnly};
+  const filtered=!!(player||event||day||month||tag||longest||tab==='analytics'&&highlightsOnly);
+  const dateList=unique(all.map(r=>r.event.day)).sort().reverse();
+  const months=unique(dateList.map(d=>d.slice(0,7)));
+  const players=unique(all.flatMap(r=>[...r.game.team1,...r.game.team2]).map(n=>n.trim().toLowerCase())).sort();
+  const labels=[...tagOptions,...unique(all.flatMap(r=>r.labels.map(l=>l.kind))).filter(k=>!tagOptions.some(([key])=>k===key)).map(k=>[k,k])];
+  const tagged=selectItems(all,{...filter,tag:'',highlights:true});
+  const count=(k:string)=>tagged.filter(r=>k==='Saved'?r.point?.saved:r.labels.some(l=>l.kind===k)).length;
+  const rows=selectItems(all,filter);
+  const games=gamesOf(rows);
+  const sessions=group(rows,r=>r.event.day);
+  const eligible=rows.filter(playable);
+  const individual=highlightsOnly||!!tag||longest;
+  const counted=rows.filter(r=>r.point?.shots!=null);
+  const peak=selectItems(all,{...filter,longest:true})[0];
+  const selectedEvent=events.find(e=>e.id===event);
+  const tagTitle=labels.find(([k])=>tag===k)?.[1]||tag;
+  const heading=tagTitle||(highlightsOnly?'Highlights':longest?'Longest rallies':player?name(player)+' on court':'Game days');
+  const pointTotal=rows.filter(r=>r.point).length;
+  const summary=individual?quantity(rows.length,pointTotal===rows.length?'rally':'moment'):
+    quantity(games.length,'game')+(pointTotal?' · '+quantity(pointTotal,'rally'):'');
+  const stateQueue:Queue|undefined=location.state?.visionQueue;
+  const watch=params.get('watch');
+  const ids=stateQueue?.first===watch&&Array.isArray(stateQueue.ids)?stateQueue.ids:undefined;
+  const playlist=useMemo(()=>{
+    if(!watch)return [];
+    if(!ids){
+      const selected=byId.get(watch);
+      if(!selected||!playable(selected))return [];
+      // A copied link should still allow skipping within the selected game.
+      return selected.point ? all.filter(r=>r.point&&r.game.sgid===selected.game.sgid&&playable(r)) : [selected];
+    }
+    return ids.map(id=>byId.get(id)).filter((item):item is Item=>!!item&&playable(item));
+  },[byId,watch,ids,all]);
+  const position=playlist.findIndex(row=>row.id===watch);
+  const watching=position>=0;
+  const requestedTag=params.get('edit')==='tags'&&watching?playlist[position]:undefined;
+  useLayoutEffect(()=>{
+    if(requestedTag?.point){
+      const q=new URLSearchParams(params);q.delete('edit');
+      setParams(q,{replace:true,state:location.state});
+      onTag(requestedTag);
+    }
+  },[requestedTag?.id]);
+  useLayoutEffect(()=>{
+    if(watching&&!wasWatching.current)window.scrollTo(0,0);
+    if(!watching&&wasWatching.current){
+      window.scrollTo(0,scroll.current);
+      const button=Array.from(document.querySelectorAll<HTMLButtonElement>('.bv [data-return]')).find(el=>el.dataset.return===trigger.current);
+      (button??document.querySelector<HTMLButtonElement>('.bvNav [aria-pressed=true]'))?.focus({preventScroll:true});
+    }
+    wasWatching.current=watching;
+  },[watching]);
+
+  function change(next:Filter={},target:Tab=tab,clear=false){
+    const f=clear?{}:{...filter,...next};
+    const q=new URLSearchParams();
+    for(const key of ['month','day','event','player','tag'] as const)if(f[key])q.set(key,String(f[key]));
+    if(f.longest)q.set('sort','longest');
+    if(target!=='replays')q.set('tab',target);
+    if(target==='analytics'&&f.highlights&&!f.tag)q.set('scope','highlights');
+    if(q.toString()===params.toString())return;
+    expand('');setLimit(30);setParams(q);
   }
-  opener.current=document.activeElement as HTMLElement;play(w=>({items:list,focus,sequence:(w?.sequence??0)+1}))};
- const stop=()=>{play(null);setTimeout(()=>opener.current?.focus(),0);onUpdate?.()};
- function change(next:Filter={},target:Page=tab,clear=false){
-  const n=clear?next:{...choice,...next};
-  setChoice(n);setTab(target);setLimit(30);expand('');play(null);
-  const q=new URLSearchParams(location.search);
-  for(const key of ['event','month','day','tag','player','sort','tab'])q.delete(key);
-  if(here)q.set('library','1');
-  if(target!=='replays')q.set('tab',target);
-  for(const k of ['event','month','day','player','tag'] as const)if(n[k])q.set(k,String(n[k]));
-  if(n.longest)q.set('sort','longest');
-  history.replaceState(history.state,'',location.pathname+'?'+q);
- }
- const direct=new URLSearchParams({library:'1'});
- for(const k of ['event','month','day','player','tag'] as const)if(choice[k])direct.set(k,String(choice[k]));
- if(choice.longest)direct.set('sort','longest');
- if(tab!=='replays')direct.set('tab',tab);
- const pointCount=data.filter(i=>i.point).length;
- const marked=selectItems(all,{...choice,tag:'',longest:false,highlights:true});
- const tagCounts=(k:string)=>marked.filter(r=>k==='Saved'?r.point?.saved:r.labels.some(l=>l.kind===k)).length;
- const eachTag=[...tagOptions,...[...new Set(all.flatMap(r=>r.labels.map(l=>l.kind)))].filter(t=>!tagOptions.some(([k])=>k===t)).map(t=>[t,t])];
- const summary=pointCount===data.length?data.length+(data.length===1?' rally':' rallies'):individual?size(data.length,'moment'):size(matches.length,'game');
- const month=choice.month||'';
- const selectedEvent=all.find(x=>x.event.id===choice.event)?.event??events.find(e=>e.id===choice.event);
- const moment=(r:Item,list:Item[],rank?:number)=><button key={r.id} className="bvMoment" onClick={()=>start(list,r)}>
-  <span className="bvOrdinal">{rank?'#'+rank:<Play size={16} fill="currentColor"/>}</span>
-  <span className="bvMomentText"><strong>{pointName(r)} · {r.labels.length?r.labels.map(l=>l.kind+(l.player?' · '+title(l.player):'')).join(' / '):r.point?.note||team(r.game)}</strong>
-  <small>{fmt(r.event.day)} · {team(r.game)}</small></span>
-  <span className="bvLength">{r.point?(r.point.shots!=null?size(r.point.shots,'shot'):'Partial'):'Clip'}<small>{r.point?r.point.seconds.toFixed(1)+'s':'Tagged'}</small></span>
- </button>;
- const needsIndex=selectItems(all,{...choice,longest:false,tag:undefined}).some(x=>!x.point);
- const stats=data.filter(r=>r.point&&r.point.shots!=null);
- const peak=selectItems(all,{...choice,longest:true})[0];
- const reviewId=choice.event??parts[0]?.[0].event.id;
- return <div className="bv">
-  <div className="bvMast">
-   <h1>BAR<span>n</span> Vision</h1>
-   {liveId&&<a className="bvLive" href={cameraOrigin+'/?role=vision&tab=live&event='+liveId}><Radio/>Watch live</a>}
-   {onManage&&<a href={onManage} className="bvMinor">Manage recordings</a>}
-  </div>
-  <nav className="bvNav" aria-label="BARn Vision">{([['replays','Replays',Clapperboard],['highlights','Highlights',Flame],['analytics','Analytics',ChartNoAxesCombined]] as const).map(([key,name,Icon])=><button key={key} aria-pressed={key===tab} onClick={()=>change({tag:'',longest:false},key)}><Icon/>{name}</button>)}</nav>
-  {tools}
-  {editing&&watch&&<Watch key={watch.sequence} {...watch} here={here} close={stop}/>}
-  <section className="bvFilters" aria-label="Find footage">
-   <Picker label="Month" icon={<CalendarDays/>} value={month} items={[['','All months'],...months.map(m=>[m,fmt(m,true)] as [string,string])]} onChange={m=>change({month:m,day:'',event:undefined})}/>
-   <Picker label="Day" icon={<Timer/>} value={choice.day||selectedEvent?.day||''} items={[['','All days'],...days.filter(d=>d.startsWith(month)).map(d=>[d,fmt(d)] as [string,string])]} onChange={d=>change({day:d,event:undefined})}/>
-   <Picker label="Player on court" icon={<Users/>} value={choice.player||''} items={[['','All players'],...uniquePlayers.map(n=>[n,title(n)] as [string,string])]} onChange={p=>change({player:p})}/>
-   <Picker label="Tag" icon={<Tag/>} value={choice.tag||''} items={[['','All tags'],...eachTag.map(([k,v])=>[k,v] as [string,string])]} onChange={t=>change({tag:t},t?'highlights':tab)}/>
-   {filtered&&<button className="bvClear" onClick={()=>change({},'replays',true)}>Clear filters</button>}
-  </section>
-  {choice.event&&<button className="bvLimit" onClick={()=>change({event:undefined})}>Session {choice.event} only <X/> Browse all sessions</button>}
-  {tab!=='analytics'&&<div className="bvChips">
-   <button aria-pressed={!!choice.longest} onClick={()=>change({longest:!choice.longest})}><StretchHorizontal/>Longest rallies</button>
-   {eachTag.map(([k,v])=><button key={k} aria-pressed={choice.tag===k} onClick={()=>change({tag:choice.tag===k?'':k},choice.tag===k?'replays':'highlights')}>
-     {k==='Saved'?<Bookmark/>:k==='Body Bag'?<Flame/>:null}{v} <span>{tagCounts(k)}</span></button>)}
-  </div>}
-  {notice&&<div className="bvCall" role="status">{notice} {!here&&<a href={replayOrigin+'/?'+direct} target="_blank" rel="noreferrer">Open private player</a>} {onUpdate&&<button onClick={onUpdate}><RefreshCw/>Retry</button>}</div>}
-  {loading&&!data.length?<p className="bvCall" role="status">Loading private recordings…</p>:!data.length?<div className="bvZero"><Film/><h2>{choice.tag?'No '+plural(choice.tag).toLowerCase()+' found':'No matching footage'}</h2>
-    <p>{choice.longest?'This selection has no rallies with shot counts.':filtered?'Try another month, player or tag.':'No verified videos for this selection yet.'}</p>
-    {filtered&&<button className="bvPrimary" onClick={()=>change({},'replays',true)}>Show all footage</button>}
-    {!here&&!catalogs.length&&!notice&&<a href={replayOrigin+'/?'+direct} target="_blank" rel="noreferrer">Open private replay library</a>}</div>
-  :tab==='analytics'?<div className="bvStats"><h2>Video analytics</h2>
-   <div className="bvFigures">{[[matches.length,'Games'],[stats.length,'Counted rallies'],[stats.reduce((a,r)=>a+(r.point?.shots||0),0).toLocaleString('en-US'),'Shots'],[peak?.point?.shots??'—','Longest by shots']].map(([n,l])=><div key={l}><b>{n}</b><span>{l}</span></div>)}</div>
-   <p>Shot totals include all four players in the selected rallies. Partial rallies and unindexed footage are excluded from shot counts.</p>
-   {peak&&<button className="bvPrimary" onClick={()=>start([peak])}><Trophy/>Watch longest rally</button>}
-   <a className="bvMinor" href={cameraOrigin+'/?role=vision&tab=analytics'+(reviewId?'&event='+reviewId:'')}>Game review</a>
-   <a className="bvMinor" href={book+'/player-analytics'}>BARnalytics</a>
-   <h2>Tagged moments</h2><div className="bvChips">{eachTag.filter(([k])=>tagCounts(k)>0).map(([k,v])=><button key={k} onClick={()=>change({tag:k},'highlights')}>{v} · {tagCounts(k)}</button>)}</div></div>
-  :<>
-   <div className="bvHeading"><div><h2>{choice.longest?'Longest rallies':choice.tag?plural(choice.tag):tab==='highlights'?'Highlights':choice.player?title(choice.player)+' on court':'Game days'}</h2>
-    <p>{choice.longest?'Most shots first · Duration breaks ties':summary+' · '+size(parts.length,'session')}{choice.player&&individual&&' · '+title(choice.player)+' on court'}</p></div>
-    <button className="bvPrimary" onClick={()=>start(data)}><Play fill="currentColor"/>Play all</button></div>
-   {needsIndex&&<p className="bvHint">Full recordings without a rally index can be watched by game. Only counted rallies appear in the rankings.</p>}
-   {individual?<div className="bvList">{data.slice(0,limit).map((r,i)=>moment(r,data,choice.longest?i+1:undefined))}
-      {data.length>limit&&<button className="bvMore" onClick={()=>setLimit(limit+30)}>Show more · {data.length-limit} remaining</button>}</div>:
-     parts.map((list,i)=>{
-       const e=list[0].event;
-       const games=groupBy(list,r=>String(r.game.sgid));
-       const indexed=list.filter(r=>r.point);
-       const hits=indexed.reduce((n,r)=>n+(r.point?.shots??0),0);
-       const partial=games.length-new Set(indexed.map(r=>r.game.sgid)).size;
-       const hero=here&&e.id===22;
-       return <section className="bvDay" key={e.id}>
-         <div className={'bvBanner'+(hero?' bvPhoto':'')} style={hero?{backgroundImage:"linear-gradient(90deg,#0e1a1ff5,#0e1a1fbf 42%,#0e1a1f1a 100%),url(/poster.jpg)"}:undefined}>
-          <div><div className="bvOver">{e.place||'BARn Boys'} · {size(games.length,'game')}</div>
-          <h3>{fmt(e.day)}</h3>
-          <p>{indexed.length?indexed.length+' rallies · '+hits.toLocaleString('en-US')+' shots'+(partial?' · '+partial+' full games':''):'Full recordings'}</p></div>
-          <button className="bvWatchDay" onClick={()=>start(list)}><Play fill="currentColor"/>{choice.player?'Play matches':'Play session'}</button>
-         </div>
-         {games.map(set=>{
-           const row=set[0],g=row.game;
-           const open=expanded===row.id;
-           return <div className="bvGame" key={row.id}>
-            <div className="bvGameRow">
-             <button className="bvGameMain" onClick={()=>start(set)} aria-label={'Play Game '+g.number+' · '+team(g)}>
-              <span className="bvG">G{g.number}</span><span className="bvTeams"><strong>{team(g)}</strong>
-              <small>{row.point?set.length+' rallies · '+time(set.reduce((sum,r)=>sum+(r.point?.seconds||0),0)):'Full recording'+(row.clip?.duration_ms?' · '+time(row.clip.duration_ms/1000):'')}{row.clip?.interrupted?' · Partial':''}</small></span>
-              {g.team1score!=null&&g.team2score!=null&&<span className="bvScore">{g.team1score}–{g.team2score}</span>}<span className="bvPlay"><Play fill="currentColor"/></span>
-             </button>
-             {row.point&&<button className="bvExpand" aria-label={(open?'Hide':'Show')+' Game '+g.number+' rallies'} aria-expanded={open} onClick={()=>expand(open?'':row.id)}><ChevronDown/></button>}
-            </div>
-            {open&&<div className="bvSub">{set.map(r=>moment(r,set))}</div>}
-           </div>
-         })}
-       </section>
-     })}
-  </>}
-  {!here&&!catalogs.length&&!loading&&data.length>0&&!tools&&<a className="bvAccess" target="_blank" rel="noreferrer" href={replayOrigin+'/?library=1'}>Open private rally player</a>}
- </div>
+  function selectTab(key:Tab){
+    if(tab===key)return;
+    if(key==='replays')change({tag:'',highlights:false,longest:false},key);
+    else change({},key);
+  }
+  function selectTag(value:string){
+    change({tag:value,highlights:!!value||highlightsOnly},tab==='analytics'?tab:'highlights');
+  }
+  function start(list:Item[],item=list.find(playable)){
+    if(!item||!playable(item))return;
+    scroll.current=window.scrollY;
+    trigger.current=(document.activeElement as HTMLElement)?.dataset?.return||'';
+    const q=new URLSearchParams(params);
+    q.set('watch',item.id);
+    setParams(q,{state:{visionQueue:{ids:list.filter(playable).map(row=>row.id),first:item.id}}});
+  }
+  function close(){
+    if(ids)navigate(-1);
+    else {const q=new URLSearchParams(params);q.delete('watch');setParams(q,{replace:true})}
+  }
+  function moment(r:Item,list:Item[],rank?:number){
+    const label=r.point?'Rally '+r.point.rally:time(r.at??0);
+    const tags=highlights(r);
+    return <button key={r.id} className="bvMoment" data-return={r.id} disabled={!playable(r)} onClick={()=>start(list,r)}>
+      <span className="bvOrdinal">{rank?'#'+rank:<Play fill="currentColor"/>}</span>
+      <span className="bvMomentText"><strong>{rank||individual?'G'+r.game.number+' · ':''}{label}</strong>
+        {tags&&<span className="bvTagLine">{tags}</span>}
+        {individual&&<small>{date(r.event.day,true)} · {matchup(r.game)}</small>}
+      </span>
+      <span className="bvLength">{!playable(r)?'Unavailable':r.point?r.point.shots!=null?quantity(r.point.shots,'shot'):'Partial':'Clip'}
+        {r.point&&<small>{r.point.seconds.toFixed(1)}s</small>}
+      </span>
+    </button>;
+  }
+  if(watching)return <div className="bvScreen"><FootagePlayer key={location.key} items={playlist} initial={position} editing={editing||!!requestedTag} close={close} onTag={onTag} onFavorite={onFavorite}/></div>;
+  return <div className="bv">
+    <header className="bvMast">
+      <h1>BAR<span>n</span> Vision</h1>
+      {liveId&&<Link className="bvLive" to={'/events/'+liveId}><Radio/>Live game</Link>}
+      {onManage&&<Link className="bvMinor" to={onManage}>Manage recordings</Link>}
+    </header>
+    {tools}
+    <nav className="bvNav" aria-label="BARn Vision">
+      {tabs.map(([key,label,Icon])=><button key={key} aria-pressed={tab===key} onClick={()=>selectTab(key)}><Icon/>{label}</button>)}
+    </nav>
+    <section className="bvFilters" aria-label="Find footage">
+      <Picker label="Month" value={month} icon={<CalendarDays/>} items={[['','All months'],...months.map(m=>[m,date(m)] as Option)]}
+        change={m=>change({month:m,day:'',event:undefined})}/>
+      <Picker label="Day" value={day||selectedEvent?.day||''} icon={<CalendarDays/>} items={[['','All days'],...dateList.filter(d=>d.startsWith(month)).map(d=>[d,date(d,true)] as Option)]}
+        change={d=>change({day:d,event:undefined})}/>
+      <Picker label="Player on court" value={player} icon={<Users/>} items={[['','All players'],...players.map(p=>[p,name(p)] as Option)]}
+        change={p=>change({player:p})}/>
+      <Picker label="Tag" value={tag} icon={<Tag/>} items={[['',highlightsOnly?'All highlights':'All tags'],...labels.map(([key,label])=>[key,label+' ('+count(key)+')'] as Option)]}
+        change={selectTag}/>
+    </section>
+    <div className="bvOptions">
+      {tab!=='analytics'&&<button className="bvSort" aria-pressed={longest} onClick={()=>change({longest:!longest})}><ArrowDownWideNarrow/>Longest rallies</button>}
+      {tab==='analytics'&&highlightsOnly&&!tag&&<button className="bvLimit" onClick={()=>change({highlights:false})}>Highlights only <X/></button>}
+      {tab==='analytics'&&longest&&<button className="bvLimit" onClick={()=>change({longest:false})}>Counted rallies <X/></button>}
+      {event&&<button className="bvLimit" onClick={()=>change({event:undefined})}>Session {event} <X/></button>}
+      {filtered&&<button className="bvClear" onClick={()=>change({},'replays',true)}>Clear filters</button>}
+    </div>
+    {notice&&<div className="bvCall" role="alert">{notice} {onUpdate&&<button onClick={onUpdate}>Retry</button>}</div>}
+    {watch&&!loading&&<div className="bvCall" role="status">This replay is unavailable. <button onClick={close}>Back to results</button></div>}
+    {loading&&!rows.length?<p role="status" className="bvCall">Loading footage…</p>:!rows.length?<section className="bvZero">
+      <Film/><h2>{longest?'No counted rallies':tag?'No '+tagTitle.toLowerCase():highlightsOnly?'No highlights yet':'No matching footage'}</h2>
+      <p>{longest?'Only rallies with a shot count can be ranked.':tag==='Saved'?'Use the bookmark in the player to save a rally.':filtered?'Try a different day, player or tag.':highlightsOnly?'Tag a rally in the player to add it here.':'Recorded games will appear here.'}</p>
+      {tab!=='replays'&&!filtered&&<button className="bvPrimary" onClick={()=>change({},'replays',true)}>Browse games</button>}
+    </section>:tab==='analytics'?<section className="bvStats">
+      <h2>{tagTitle||'Video analytics'}{player?' · '+name(player)+' on court':''}</h2>
+      <div className="bvFigures">
+        {[[games.length,'Games'],[counted.length,'Counted rallies'],[countShots(counted).toLocaleString('en-US'),'Shots'],[peak?.point?.shots??'—','Longest by shots']].map(([n,l])=><div key={l}><b>{n}</b><span>{l}</span></div>)}
+      </div>
+      <p>Shots include everyone on court. Full games without rally counts and partial points are excluded from shot totals.</p>
+      {peak&&playable(peak)&&<button className="bvPrimary" data-return="peak" onClick={()=>start([peak])}><Trophy/>Watch longest rally</button>}
+      {!tag&&tagged.length>0&&<div className="bvBreakdown"><h3>Highlights by tag</h3>
+        {labels.filter(([key])=>count(key)>0).map(([key,label])=><button key={key} onClick={()=>change({tag:key},'highlights')}>{label}<b>{count(key)}</b><Play/></button>)}
+      </div>}
+      {tag&&<button className="bvMinor" onClick={()=>change({},'highlights')}>See matching highlights</button>}
+      <Link className="bvMinor" to="/player-analytics">BARnalytics</Link>
+    </section>:<>
+      <div className="bvHeading">
+        <div aria-live="polite"><h2>{heading}</h2><p>{summary}{individual&&player?' · '+name(player)+' on court':''}</p></div>
+        {eligible.length>0&&<button className="bvPrimary" data-return="all" onClick={()=>start(rows)}><Play fill="currentColor"/>{eligible.length===rows.length?'Play all':'Play available'}</button>}
+      </div>
+      {longest&&<p className="bvHint">Most shots first. Longer rallies win ties.</p>}
+      {eligible.length<rows.length&&<p className="bvHint">Some recordings are unavailable. Playback skips them.</p>}
+      {individual?<div className="bvList">
+        {rows.slice(0,limit).map((row,i)=>moment(row,rows,longest?i+1:undefined))}
+        {rows.length>limit&&<button className="bvMore" onClick={()=>setLimit(limit+30)}>Show more · {rows.length-limit} remaining</button>}
+      </div>:sessions.map(items=>{
+        const e=items[0].event;
+        const grouped=gamesOf(items);
+        const points=items.filter(row=>row.point).length;
+        return <section className="bvDay" key={e.day}>
+          <header className="bvBanner">
+            <div><h3>{date(e.day)}</h3><p>{quantity(grouped.length,'game')}{points?' · '+quantity(points,'rally')+' · '+quantity(countShots(items),'shot'):' · Full recordings'}</p></div>
+            {sessions.length>1&&items.some(playable)&&<button className="bvWatchDay" data-return={'day'+e.id} aria-label={'Play session '+date(e.day)} onClick={()=>start(items)}><Play fill="currentColor"/>Play day</button>}
+          </header>
+          {grouped.map(list=>{
+            const row=list[0],g=row.game;
+            const open=expanded===row.id;
+            const ready=list.some(playable);
+            const title=matchup(g);
+            return <div key={row.id} className="bvGame">
+              <div className="bvGameRow">
+                <button className="bvGameMain" data-return={row.id} onClick={()=>start(list)} disabled={!ready} aria-label={(ready?'Play':'Unavailable')+' Game '+g.number+' · '+title}>
+                  <span className="bvG">G{g.number}</span>
+                  <span className="bvTeams"><strong>{title}</strong>
+                    <small>{!ready?'Unavailable':row.point?quantity(list.length,'rally')+' · '+time(list.reduce((t,r)=>t+r.point!.seconds,0)):
+                      (row.clip?.interrupted?'Partial recording':'Full recording')+(row.clip?.duration_ms?' · '+time(row.clip.duration_ms/1000):'')}</small>
+                  </span>
+                  {g.team1score!=null&&g.team2score!=null&&<span className="bvScore">{g.team1score}–{g.team2score}</span>}
+                  {ready&&<span className="bvPlay"><Play fill="currentColor"/></span>}
+                </button>
+                {row.point&&<button className="bvExpand" aria-label={(open?'Hide':'Show')+' Game '+g.number+' rallies'} aria-expanded={open} onClick={()=>expand(open?'':row.id)}><ChevronDown/></button>}
+              </div>
+              {open&&<div className="bvSub">{list.map(point=>moment(point,list))}</div>}
+            </div>;
+          })}
+        </section>;
+      })}
+    </>}
+  </div>;
 }

@@ -1,108 +1,111 @@
-import {useCallback,useEffect,useRef,useState} from 'react';
+import {useCallback,useEffect,useMemo,useRef,useState} from 'react';
 import {Link,Navigate,useSearchParams} from 'react-router-dom';
-import {useApi} from './hooks/useApi';
+import {useApi,useNotification} from './hooks/useApi';
 import {useAuth} from './context/AuthContext';
-import {canSetUp} from './courtStatus';
 import type {Game} from './types';
-import Library,{replayOrigin} from './ReplayLibrary';
-import type {ArchiveEvent,Catalog} from './visionArchive';
+import Library from './ReplayLibrary';
+import RallyTags from './RallyTags';
+import UploadRecording from './UploadRecording';
+import type {ArchiveEvent,Catalog,Item,Label} from './visionArchive';
 import Manage from './ManageRecordings';
+import published from './replay22.json';
 import './visionLibrary.css';
 
-// Keep video and bookmarks in the private player. Only the signed-in account
-// can read or update its own copy of the rally timings and tags.
+type Mark={event:number; sgid:number; rally:number; labels:Label[]|null; saved:boolean};
+type Archive={events:ArchiveEvent[]; assets:{gid:number;asset:string}[]; marks:Mark[]};
+const replay=published as unknown as Catalog;
+const publicPage='https://barn-rally-replay.feynylon16.chatgpt.site/';
+const reference=(p:{sgid:number;rally:number})=>p.sgid+':'+p.rally;
+
 function Browse(){
  const {isAdmin,username,apiFetch}=useAuth();
- const {data,error,refetch}=useApi<{events:ArchiveEvent[],catalogs?:Catalog[]}>('/api/games/vision/archive');
+ const {data,error,refetch}=useApi<Archive>('/api/games/vision/archive');
  const sessions=useApi<Game[]>('/api/games?username='+encodeURIComponent(username||''));
- const [initial]=useSearchParams();
- const [catalogs,setCatalogs]=useState<Catalog[]>([]);
- const [blocked,setBlocked]=useState(false);
- const [embed,setEmbed]=useState(false);
- const [status,setStatus]=useState('');
- const popup=useRef<Window|null>(null);
- const [syncing,setSyncing]=useState(false);
- const file=useRef<HTMLInputElement>(null);
- const [writing,setWriting]=useState(false);
- const persist=useCallback(async(c:Catalog,reply?:Window|null)=>{
-   if(!c||!Array.isArray(c.points)||c.points.length>1000||!c.points.length){
-    setStatus('Choose a rally index from the private player.');return;
-   }
-   setWriting(true);
-   try{
-    const points=c.points.map(({index,sgid,game,rally,shots,seconds,startMs,endMs,labels})=>({index,sgid,game,rally,shots,seconds,startMs,endMs,labels}));
-    await apiFetch('/api/games/vision/archive',{method:'POST',body:JSON.stringify({catalog:{event:c.event,day:c.day,points}})});
-    setCatalogs([{...c,games:[]}]);
-    setStatus(points.length+' rallies synced to your account.');
-    setSyncing(false);
-    refetch();
-    if(reply&&!reply.closed)reply.postMessage({type:'barn:stored'},replayOrigin);
-   }catch{setStatus('Could not sync this index. Check that the session matches your account and retry.')}
-   finally{setWriting(false)}
- },[apiFetch,refetch]);
- function connect(){
-   setSyncing(true);
-   popup.current=window.open(replayOrigin+'/?catalog=sync','_blank','popup,width=540,height=480');
-   setStatus('Syncing rally counts and tags…');
-   setTimeout(()=>setStatus(s=>s==='Syncing rally counts and tags…'?'If sync did not finish, download the rally index from the private player and import it here.':s),7500);
- }
-
- const [rev,setRev]=useState(0);
- const box=useRef<HTMLIFrameElement>(null);
  const live=sessions.data?.find(g=>(g.status??g.Status)==='in_progress');
  const liveId=Number(live?.gid??live?.GID)||undefined;
  const {data:active,refetch:refreshLive}=useApi<{status:string,startedat:string|null,endedat:string|null}[]>(liveId?'/api/games/'+liveId+'/subgames':'');
- const canManage=isAdmin||sessions.data?.some(g=>canSetUp(g,username,isAdmin));
- const latest=useRef(0);
+ const [editing,edit]=useState<Item>();
+ const [changes,setChanges]=useState<Record<string,Mark>>({});
+ const [ticket,setTicket]=useState<'pending'|'ready'|'failed'>('pending');
+ const {Notification,show}=useNotification();
+ const inflight=useRef(new Set<string>());
+ const needsTicket=!!data?.assets.length;
+ const authorize=useCallback(async()=>{
+   try{
+     await apiFetch('/api/games/vision/media/session',{method:'POST'});
+     setTicket('ready');
+   }catch{setTicket('failed')}
+ },[apiFetch]);
  useEffect(()=>{
-  setBlocked(false);
-  const timer=setTimeout(()=>setBlocked(true),5000);
-  function sync(e:MessageEvent){
-   if(e.origin!==replayOrigin||e.data?.type!=='barn:archive'||!e.source)return;
-   const connected=e.source===popup.current;
-   if(!connected&&e.source!==box.current?.contentWindow)return;
-   const c=e.data.catalog;
-   if(!c||!Number.isInteger(c.event)||!Array.isArray(c.points)||!Array.isArray(c.games))return;
-   if(connected){void persist(c,popup.current);return}
-   if(e.data.offline)return;
-   clearTimeout(timer);setEmbed(true);setCatalogs([c]);setBlocked(false);
-  }
-  window.addEventListener('message',sync);
-  return()=>{clearTimeout(timer);window.removeEventListener('message',sync)};
- },[rev,persist]);
- const refresh=()=>{refetch();if(embed)setRev(n=>n+1)};
+   if(!needsTicket)return;
+   void authorize();
+   let last=Date.now();
+   function renew(){
+     if(document.hidden||Date.now()-last<20*60_000)return;
+     last=Date.now();void authorize();
+   }
+   const tick=window.setInterval(renew,60_000);
+   document.addEventListener('visibilitychange',renew);
+   return()=>{window.clearInterval(tick);document.removeEventListener('visibilitychange',renew)};
+ },[needsTicket,authorize]);
  useEffect(()=>{
-  const tick=()=>{if(document.hidden)return;sessions.refetch();if(liveId)refreshLive();
-   if(Date.now()-latest.current>55000){refetch();latest.current=Date.now()}};
-  const handle=window.setInterval(tick,20000);
-  document.addEventListener('visibilitychange',tick);
-  return()=>{clearInterval(handle);document.removeEventListener('visibilitychange',tick)};
- },[sessions.refetch,refreshLive,liveId,refetch]);
- const indexed=data?[...(data.catalogs??[]).filter(c=>!catalogs.some(n=>n.event===c.event)),...catalogs].filter(c=>data.events.some(e=>e.id===c.event&&e.day===c.day)):[];
- const msg=error?'Recording list unavailable. Please try again.':'';
- const tools=!embed&&data&&<div className="bvSync">
-  {!indexed.length&&<span>Connect the private player to browse individual rallies, tags and shot counts.</span>}
-  <button onClick={connect} disabled={writing}>{indexed.length?'Sync tags':'Sync rallies'}</button>
-  {syncing&&<><button onClick={()=>file.current?.click()} disabled={writing}>Import index</button>
-   <a href={replayOrigin+'/?catalog=sync'} target="_blank" rel="noreferrer">Get index</a>
-   <input hidden type="file" ref={file} accept=".json,application/json" onChange={async e=>{
-    const f=e.target.files?.[0];e.target.value='';if(!f)return;
-    try{if(f.size>180000)throw Error();await persist(JSON.parse(await f.text()))}
-    catch{setStatus('Choose the JSON index from the private player.')}
-   }}/></>}
-  {status&&<span role="status">{status}</span>}
- </div>;
+   const timer=window.setInterval(()=>{
+     if(document.hidden)return;
+     sessions.refetch();
+     if(liveId)refreshLive();
+   },30000);
+   return()=>clearInterval(timer);
+ },[sessions.refetch,refreshLive,liveId]);
+
+ // Unedited files only appear once a verified, complete copy is accessible.
+ // Keep the published edit independent of the private camera's login.
+ const events=useMemo(()=>data?.events.map(e=>({...e,games:e.games.map(g=>({...g,
+   clips:g.clips.map(c=>({...c,available:ticket==='ready'&&c.available===true}))
+ }))}))??[],[data,ticket]);
+ const catalogs=useMemo(()=>{
+   if(!data?.events.some(e=>e.id===replay.event&&e.day===replay.day))return [];
+   const marks=new Map(data.marks.filter(m=>m.event===replay.event).map(m=>[reference(m),m]));
+   return [{...replay,points:replay.points.map(p=>{
+     const mark=changes[reference(p)]??marks.get(reference(p));
+     return {...p,publicReplay:true,labels:mark?.labels??p.labels,saved:mark?.saved??false};
+   })}];
+ },[data,changes]);
+ async function write(item:Item,patch:{saved?:boolean;labels?:Label[]}){
+   if(!item.point||inflight.current.has(item.id))throw Error('Please wait for the current change to save.');
+   inflight.current.add(item.id);
+   try{
+     const result=await apiFetch<Mark>('/api/games/vision/mark',{method:'POST',body:JSON.stringify({
+       event:item.event.id,sgid:item.game.sgid,rally:item.point.rally,...patch
+     })});
+     setChanges(last=>({...last,[reference(result)]:result}));
+   }finally{inflight.current.delete(item.id)}
+ }
+ function favorite(item:Item){
+   if(inflight.current.has(item.id))return;
+   void write(item,{saved:!item.point?.saved}).catch(()=>show('Could not update Favorites. Try again.','error'));
+ }
+ if(!data&&error)return <div className="bv"><h1>BARn Vision</h1>
+   <div className="bvCall" role="alert">{error} <button onClick={refetch}>Retry</button></div>
+   <a className="bvMinor" href={publicPage}>Watch public replays</a></div>;
+ if(!data||(needsTicket&&ticket==='pending'))return <div className="bv"><p role="status">Loading footage…</p></div>;
  return <>
-  <iframe hidden aria-hidden="true" tabIndex={-1} key={rev} title="Private replay index" src={replayOrigin+'/?catalog=1'} ref={box} onLoad={()=>box.current?.contentWindow?.postMessage({type:'barn:request'},replayOrigin)}/>
-  <Library direct={!embed} tools={tools} events={data?.events??[]} catalogs={indexed} loading={(!data&&!error)||(!blocked&&!indexed.length&&!error)}
-    notice={msg} initial={initial} onUpdate={refresh} onManage={canManage?'/barn-vision?tab=manage':undefined}
+  <Library events={events} catalogs={catalogs} onTag={edit} editing={!!editing} onFavorite={favorite}
+    notice={error??(needsTicket&&ticket==='failed'?'Private recordings could not be opened.':'')}
+    onUpdate={()=>{refetch();if(needsTicket)void authorize()}}
+    onManage={isAdmin?'/barn-vision?tab=manage':undefined}
     liveId={active?.some(g=>g.status==='in_progress'&&g.startedat&&!g.endedat)?liveId:undefined}/>
- </>
+  {editing&&<RallyTags key={editing.id} item={editing} onClose={()=>edit(undefined)} onSave={labels=>write(editing,{labels})}/>}
+  {Notification}
+ </>;
 }
 export default function BarnVision(){
+ const {isAdmin,username}=useAuth();
  const [params]=useSearchParams();
  const tab=params.get('tab'),id=Number(params.get('event'))||undefined;
  if(tab==='cameras')return <Navigate replace to={'/court-setup'+(id?'?event='+id:'')}/>;
- if(tab==='manage')return <><Link style={{color:'#d3ff52'}} to="/barn-vision">BARn Vision</Link><h1 className="page-title" style={{color:'white'}}>Manage recordings</h1><Manage eventId={id}/></>;
- return <Browse/>;
+ if(tab==='manage'&&isAdmin)return <>
+  <Link style={{color:'#d3ff52'}} to="/barn-vision">Back to BARn Vision</Link>
+  <h1 className="page-title" style={{color:'white'}}>Manage recordings</h1>
+  <UploadRecording/><Manage eventId={id}/></>;
+ return <Browse key={username}/>;
 }
