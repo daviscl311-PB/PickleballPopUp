@@ -107,6 +107,9 @@ export function AuthProvider({
   );
 
   const logout = useCallback(() => {
+    void fetch(API_BASE + '/api/games/vision/media/session', {
+      method:'DELETE', keepalive:true,
+    }).catch(() => {});
     setUsername(null);
     setToken(null);
     setIsAdmin(false);
