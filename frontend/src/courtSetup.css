@@ -1,0 +1,59 @@
+.court-setup {container-type:inline-size;max-width:1040px;margin:0 auto;padding-bottom:64px;line-height:1.45;color:var(--charcoal);font-family:var(--font-body)}
+.court-setup :is(.btn,button,select,input,summary,.cs-link),.cs-admin a {min-height:44px;touch-action:manipulation}
+.court-setup .btn,.cs-event-link {clip-path:none;white-space:normal;border-radius:9px;justify-content:center}
+.court-setup .btn:after,.cs-event-link:after {display:none}
+.court-setup :is(h1,h2,p) {margin:0}
+.court-setup h2,.court-setup .cs-side summary {display:flex;align-items:center;gap:8px;font-weight:700;font-size:17px;line-height:1.25}
+.court-setup input,.court-setup select {min-width:0;border:1px solid #b5c3b5;border-radius:8px;font-size:16px}
+.court-setup .card {padding:16px;border-radius:14px;min-width:0;overflow-wrap:anywhere}
+.court-setup .card small {font-size:14px;color:var(--gray-700)}
+.court-setup .card details {border-top:1px solid var(--line)}
+.court-setup .card details summary {padding-block:12px}
+.court-setup .card summary {cursor:pointer;font-weight:600}
+.court-setup .card :is(p,li) {font-size:14px;color:var(--gray-700);margin:8px 0}
+.court-setup .card p[role="alert"] {color:var(--danger)}
+.cs-head,.cs-head nav,.cs-session,.cs-session label,.cs-monitor,.cs-link,.cs-admin a {display:flex;gap:8px;flex-wrap:wrap;align-items:center}
+.cs-head {justify-content:space-between;gap:12px;margin-bottom:18px}
+.cs-head h1 {line-height:1.15}
+.cs-session {border-radius:14px;background:#102725;color:white;padding:16px;margin-bottom:16px;gap:14px}
+.cs-session label {font-weight:700}
+.cs-session label svg {color:#c5f572}
+.cs-session select {flex:1 1 340px;max-width:100%;padding:8px;background:#1e3c39;color:#fff;border-color:#526b64}
+.cs-session select:focus-visible {outline-color:#c5f572}
+.cs-panels {display:grid;align-items:start;gap:16px;grid-template-columns:minmax(0,1.5fr) minmax(300px,1fr)}
+.cs-count {color:#27583e;background:#e9f2e9;border-radius:20px;font-size:13px;font-weight:600;padding:4px 10px}
+.cs-main,.cs-side {min-width:0;display:grid;gap:12px;grid-template-columns:minmax(0,1fr)}
+.cs-alert {padding:12px;background:var(--danger-light);color:var(--danger);border-radius:10px}
+.cs-alert button:not(.btn) {color:inherit;font-weight:700;text-decoration:underline}
+.cs-alert .btn {margin-top:10px}
+.cs-monitor,.cs-admin a,.cs-link {color:#1c4434;font-weight:650}
+.cs-monitor,.cs-admin a {flex-wrap:nowrap;padding:12px 16px;min-height:52px}
+.cs-link {width:fit-content}
+.cs-monitor {border:1px solid #b7ccbc;background:var(--green-light);border-radius:12px}
+.cs-monitor svg:last-child,.cs-admin svg:last-child {margin-left:auto}
+.cs-monitor:hover,.cs-admin a:hover {background:#d6e6d9}
+.cs-side .small {display:inline-flex;align-items:center;justify-content:center;background:#e4eee7;color:#153e33;font-weight:700;font-size:14px;padding:9px 12px;border-radius:8px;margin-top:7px}
+.cs-side .card:has(summary) {padding:6px 16px}
+.cs-side .card summary:after {content:'+';margin-left:auto;color:#1b4332;font-size:22px}
+.cs-side .card[open] summary:after {content:'−'}
+.cs-side ul {padding:0 8px 0 18px}
+.cs-side li::marker {color:#44865d}
+.cs-overlay {position:fixed;inset:0;overflow:auto;overscroll-behavior:contain;z-index:1050;background:var(--gray-100);padding:0 16px max(20px,env(safe-area-inset-bottom));font-size:15px}
+.cs-overlay .cs-head {position:sticky;top:0;z-index:2;background:var(--gray-100);padding:max(12px,env(safe-area-inset-top)) 0 12px;border-bottom:1px solid var(--line)}
+.cs-overlay .cs-head h1 {font-size:28px}
+.cs-admin {display:grid;margin:16px 0;padding:6px}
+.cs-admin a {border-radius:7px}
+.cs-admin a+a {border-top:1px solid var(--line)}
+body:has(.cs-overlay) {overflow:hidden}
+@container (max-width:720px){.cs-panels {grid-template-columns:minmax(0,1fr)}}
+@media(max-width:980px){.cs-panels {grid-template-columns:minmax(0,1fr)}}
+@media(max-width:500px){
+  .cs-head .btn,.cs-event-link {padding:8px 11px;font-size:14px}
+  .cs-session {padding:12px;gap:8px}
+  .cs-head {margin-bottom:12px}
+  .cs-head nav {flex:1 0 100%}
+  .cs-head nav a {flex:1}
+  .cs-overlay .cs-head h1 {font-size:24px}
+  .cs-overlay .cs-head {gap:6px}
+  .cs-panels {gap:12px}
+}

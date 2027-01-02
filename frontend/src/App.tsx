@@ -5,6 +5,8 @@ import { BrowserRouter, Routes, Route, Navigate, Link, useLocation } from 'react
 import { TestCourt } from './pages/CourtRemote';
 import Layout from './components/Layout';
 import BarnVision from './BarnVision';
+import CourtSetup from './CourtSetup';
+import {canSetUp, setupPath} from './courtStatus';
 import {DjiControllerHost} from './DjiController';
 import PublicShell from './components/PublicShell';
 import Login from './pages/Login';
@@ -53,6 +55,7 @@ function Gameday({home=false}:{home?:boolean}) {
   const today = venueDay.format(new Date());
   const events = data.map(g => ({
     id:g.gid ?? g.GID, status:g.status ?? g.Status, place:g.location ?? g.Location,
+    manage:canSetUp(g,username,isAdmin),
     time:new Date(g.gametime ?? g.GameTime ?? 0), start:new Date(g.startedat ?? g.StartedAt ?? 0),
   })).filter(g => g.id && (venueDay.format(g.time)===today || venueDay.format(g.start)===today))
     .sort((a,b) => +a.time - +b.time);
@@ -67,6 +70,7 @@ function Gameday({home=false}:{home?:boolean}) {
     {(live.length ? live : events).map(g => <div key={g.id} className="card" style={{display:'flex',justifyContent:'space-between',alignItems:'center',flexWrap:'wrap',padding:16,gap:12,marginBottom:12}}>
       <div><strong>{g.place}</strong><p>{venueTime.format(g.time)} CT · {g.status==='in_progress'?'Live':g.status==='completed'?'Finished':'Scheduled'}</p></div>
       <div style={{display:'flex',flexWrap:'wrap',gap:8}}>
+        {g.id&&g.manage&&g.status!=='completed'&&<Link to={setupPath(g.id)} className="btn btn-secondary">Court Setup</Link>}
         {g.status==='completed' && <Link to={'/history/'+g.id} className="btn btn-secondary">Results</Link>}
         <Link to={'/events/'+g.id} className="btn btn-primary">{g.status==='in_progress'?'Open live game':'Open event'}</Link>
       </div>
@@ -74,6 +78,7 @@ function Gameday({home=false}:{home?:boolean}) {
     <div style={{display:'flex',flexWrap:'wrap',gap:10,marginTop:18}}>
       <Link to="/schedule" className="btn btn-secondary">Schedule</Link>
       <Link to="/events" className="btn btn-secondary">All events</Link>
+      {isAdmin&&!events.length&&<Link className="btn btn-secondary" to="/court-setup">Court Setup</Link>}
       {isAdmin && <Link to="/practice" className="btn btn-secondary" style={{background:'#ffda90'}}>Test games</Link>}
     </div>
   </div>;
@@ -95,7 +100,8 @@ function AppRoutes() {
         <Route index element={<Gameday home />} />
         <Route path="practice" element={<TestCourt />} />
         <Route path="gameday" element={<Gameday />} />
-          <Route path="barn-vision" element={<BarnVision />} />
+        <Route path="court-setup" element={<CourtSetup />} />
+        <Route path="barn-vision" element={<BarnVision />} />
         <Route path="player-analytics" element={<PlayerAnalytics />} />
         <Route path="events" element={<Events />} />
         <Route path="events/:id" element={<EventDetail />} />

@@ -1,6 +1,7 @@
 import {useCallback,useEffect,useRef,useState,type ReactNode} from 'react';
 import {Bluetooth,Camera,CheckCircle,Radio,Square,Video} from 'lucide-react';
 import {useAuth} from './context/AuthContext';
+import {useLocation} from 'react-router-dom';
 import {BluetoothSlots,DjiConnection,bluetoothApi,bluetoothProblem,canStart,canTag,freshDji,highlightEligible,startBlocker,type Slot,type DjiStatus,type DjiMarker,type HighlightResult} from './djiBluetooth';
 export * from './djiBluetooth';
 
@@ -239,7 +240,7 @@ function DjiCamera({visible,close,slot,devices,setup,tabs,otherName,reportStatus
  },[slot,pair,registered,online,enabled,testOwned,archived]);
  useEffect(()=>{reportStatus(slot,{name:name.trim()||defaultName,label,occupied,device:pair?.device})},[slot,name,label,occupied,reportStatus,pair]);
  return <div className="dji-native" style={{display:visible?'block':'none'}}>
-  <header><strong><Camera size={22}/> BARn Vision</strong><button className="btn btn-secondary" onClick={close}>Minimize</button></header>
+  <header><strong><Camera size={22}/> Court Setup</strong><button className="btn btn-secondary" onClick={close}>Minimize</button></header>
   {tabs}
   <section className="heading"><div><small>{pair?'EVENT '+pair.event:'DJI BLUETOOTH SETUP'}</small><h1>DJI {slot} · {name.trim()||defaultName}</h1></div><span className={'signal '+(online?'on':'')}><Bluetooth size={18}/>{label}</span></section>
   {!supported&&<p role="alert" className="alert">Open BARn Boys in Chrome on a Bluetooth-capable Android tablet. Safari and browsers without Web Bluetooth cannot control the DJI.</p>}
@@ -258,7 +259,7 @@ function DjiCamera({visible,close,slot,devices,setup,tabs,otherName,reportStatus
    <button className="optional" disabled={!online||working||!recording||!testOwned} onClick={async()=>{try{await engine.current!.highlight();setInfo('Highlight command sent. Verify the highlight on the DJI playback screen.')}catch(e){setProblem(message(e))}}}>Add test highlight</button>
    <button className="primary stop" disabled={!online||working||!testOwned} onClick={()=>void testRecord(false)}><Square size={20}/>Stop test recording</button>
   </section>}
-  {!pair&&<section className="framing"><h2>Link a BARn session</h2><p>From BARn Vision → Cameras, copy the current event pairing link and paste it here.</p><input value={link} onChange={e=>setLink(e.target.value)} type="url" placeholder="Paste private camera pairing link" autoComplete="off"/><button className="primary" disabled={!link.trim()||working||recording||testOwned} onClick={()=>{try{const url=new URL(link.trim());if(url.origin!=='https://barn-court-cam.feynylon16.chatgpt.site')throw Error('Use the existing BARn Vision camera link.');const p=nativePair(Number(url.searchParams.get('event')),slot);if(!p)throw Error('The link is missing its event.');applyPair(p);setLink('')}catch(e){setProblem(message(e))}}}>Link session</button></section>}
+  {!pair&&<section className="framing"><h2>Link a BARn session</h2><p>In Court Setup, choose your session and open DJI controls. You can also paste a private camera link for that session.</p><input value={link} onChange={e=>setLink(e.target.value)} type="url" placeholder="Paste private camera pairing link" autoComplete="off"/><button className="primary" disabled={!link.trim()||working||recording||testOwned} onClick={()=>{try{const url=new URL(link.trim());if(url.origin!=='https://barn-court-cam.feynylon16.chatgpt.site')throw Error('Use the existing BARn Vision camera link.');const p=nativePair(Number(url.searchParams.get('event')),slot);if(!p)throw Error('The link is missing its event.');applyPair(p);setLink('')}catch(e){setProblem(message(e))}}}>Link session</button></section>}
   {pair&&<section className="framing"><div className="vision-line"><h2>Automatic game recording</h2><span className={'signal '+(scorebook?'on':'')}><Radio size={16}/>{scorebook?'Scorebook online':'Scorebook offline'}</span></div>
    <small>{primary?'Main video clock · ':''}{archived?'Session ended':testOwned?'Stop test recording before starting play':enabled?'Starts when positions are confirmed. Stops at game end.':'Waiting to arm'}</small>
    {!enabled&&<button className="primary" disabled={!online||!scorebook||archived||working||pairEnded.current||(!active.current&&!canStart(status))} onClick={()=>{autoIntent.current=true;setArmed(true);setInfo('Automatic recording enabled. Start and end games normally from Gameday.')}}><CheckCircle size={20}/>Enable automatic recording</button>}
@@ -276,7 +277,7 @@ function DjiCamera({visible,close,slot,devices,setup,tabs,otherName,reportStatus
   </section>}
   {pair&&<section className="framing"><h2>Court action highlights</h2><div className="monitor-info"><div><b>{markCounts.sent}</b><span>Commands sent</span></div><div><b>{markCounts.missed}</b><span>Missed</span></div><div><b>{markCounts.uncertain}</b><span>Uncertain</span></div></div>
    {recent.map((v,i)=><small key={i}>{v}</small>)}<p>Each new court action during recording sends a DJI highlight command. Exact action times, players and categories remain in the scorebook. Native marks are not individually acknowledged; delayed commands are not sent at the wrong time.</p></section>}
-  <section className="framing"><h2>Camera setup</h2><p>Turn wireless connection on. Set normal Video mode (4K or 1080p, 60 FPS), turn pre-record and loop recording off, and keep auto power-off disabled or at its longest setting. Keep DJI and the Android tablet powered, and BARn Boys open and awake in Chrome. Minimize this panel instead of opening a different tab.</p><p>Bluetooth controls recording and highlights only. Live DJI video and automatic file retrieval are not enabled. Footage stays on the DJI's SD card or internal storage.</p><button className="btn btn-secondary" onClick={close}>Minimize and return to game</button></section>
+  <section className="framing"><h2>Camera setup</h2><p>Turn wireless connection on. Set normal Video mode (4K or 1080p, 60 FPS), turn pre-record and loop recording off, and keep auto power-off disabled or at its longest setting. Keep DJI and the Android tablet powered, and BARn Boys open and awake in Chrome. Minimize this panel instead of opening a different tab.</p><p>Bluetooth controls recording and highlights only. Live DJI video and automatic file retrieval are not enabled. Footage stays on the DJI's SD card or internal storage.</p><button className="btn btn-secondary" onClick={close}>Minimize controls</button></section>
   <footer>BARn Vision · DJI hardware test required</footer>
  </div>
 }
@@ -287,6 +288,9 @@ export function DjiControllerHost(){
  return username?<DjiControllerShell key={username}/>:null;
 }
 function DjiControllerShell(){
+ // Hide the equipment panel over replays without tearing down Bluetooth.
+ const {pathname}=useLocation();
+ const reviewing=/^\/barn-vision\/?$/i.test(pathname);
  const slots=[1,2] as const;
  const [devices]=useState(()=>{
   const result=new BluetoothSlots();
@@ -338,5 +342,5 @@ function DjiControllerShell(){
 .dji-native{position:fixed;z-index:1100;inset:10px 10px 10px auto;width:min(460px,calc(100vw - 20px));overflow:auto;background:#f4f7f1;color:#24372b;border:1px solid #b5c3b4;box-shadow:0 8px 40px #0004;border-radius:15px;padding:16px;box-sizing:border-box;font:inherit}.dji-native header,.dji-native .heading,.dji-native .meter,.dji-native .vision-line{display:flex;justify-content:space-between;align-items:center;gap:8px}.dji-native header strong,.dji-native button,.dji-native .signal{display:flex;align-items:center;gap:7px}.dji-native h1{font-size:1.5rem;line-height:1.2;margin:8px 0}.dji-native h2{font-size:1.02rem;margin:4px 0}.dji-native p{margin:8px 0;font-size:14px}.dji-native .framing{display:grid;gap:9px;border:1px solid #ccd6c9;border-radius:11px;margin-top:12px;padding:12px;background:#fff}.dji-native label{display:grid;gap:5px;font-size:13px;font-weight:700}.dji-native input{min-height:44px;width:100%;font:inherit;padding:8px;border:1px solid #b6c3b6;border-radius:7px}.dji-native button{font:inherit;font-weight:700;min-height:44px;justify-content:center;padding:9px 12px;border:1px solid #ced6cd;background:#fff;border-radius:8px;color:#244537;cursor:pointer}.dji-native h1,.dji-native strong{overflow-wrap:anywhere}.dji-native .heading>div{min-width:0}.dji-native button[aria-pressed=true],.dji-native button.primary{background:#244537;color:white;border-color:#244537}.dji-native button.stop{background:#963e29;border-color:#963e29;color:#fff}.dji-native button:disabled{opacity:.45;cursor:not-allowed}.dji-native .signal{font-size:12px;font-weight:700;color:#8b5f3a}.dji-native .signal.on{color:#21633e}.dji-native .alert{padding:10px;border-radius:8px;background:#fff0dd;color:#844b1d}.dji-native small{font-size:12px;line-height:1.4}.dji-native .meter strong{display:block;font-size:20px}.dji-native .rec{color:#a22d24}.dji-native .monitor-info{display:grid;grid-template-columns:repeat(3,1fr);gap:8px}.dji-native .monitor-info div{border-radius:8px;background:#e9f1e7;padding:7px;display:grid}.dji-native .monitor-info b{font-size:21px}.dji-native .monitor-info span{font-size:12px}.dji-native footer{font-size:12px;margin-top:12px}.dji-native-launch{position:fixed;z-index:1000;bottom:14px;right:10px;box-shadow:0 2px 12px #0003;min-height:44px;border-radius:30px;background:#244537;color:#fff;border:0;padding:0 16px;font-weight:700}
 `}</style>{slots.map(slot=><DjiCamera key={slot} slot={slot} devices={devices} setup={requests[slot]} tabs={tabs}
  otherName={states[slot===1?2:1]?.occupied?states[slot===1?2:1]?.name:undefined}
- visible={opened&&selected===slot} close={()=>setOpened(false)} reportStatus={reportStatus}/>) }{!opened&&occupied.length>0&&<button type="button" className="dji-native-launch" onClick={()=>{if(!states[selected]?.occupied)setSelected(occupied[0]);setOpened(true)}}>DJI · {summary}</button>}</>}</>;
+ visible={!reviewing&&opened&&selected===slot} close={()=>setOpened(false)} reportStatus={reportStatus}/>) }{!reviewing&&!opened&&occupied.length>0&&<button type="button" className="dji-native-launch" onClick={()=>{if(!states[selected]?.occupied)setSelected(occupied[0]);setOpened(true)}}>DJI · {summary}</button>}</>}</>;
 }
