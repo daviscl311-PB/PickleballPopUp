@@ -6,6 +6,7 @@ const { requireUser, requireAdmin } = require("../auth");
 const { playerStats, classify } = require("../stats");
 const projections = require("../projections");
 const {lineupHistoryScope} = require("./lineupHistory");
+const {visionArchive} = require("./visionArchive");
 const { parts, venueTz } = require("../tz");
 
 const router = express.Router();
@@ -279,6 +280,17 @@ router.put('/:id/vision/score-only/:sgid',hostOrAdmin,async(req,res)=>{
     }else await db.query('DELETE FROM BarnScoreOnly WHERE sgid=$2 AND EXISTS(SELECT 1 FROM SubGames WHERE gid=$1 AND sgid=$2)',[id,sgid]);
     res.json({scoreOnly:req.body.value});
   }catch{res.status(503).json({error:'Could not update footage status. Score unchanged.'});}
+});
+// Same signed-in access as individual clips and markers. Pairing credentials
+// do not grant access to a player's archive.
+router.get('/vision/archive', requireUser, async (req, res) => {
+  res.set('Cache-Control', 'private, no-store');
+  try {
+    await Promise.all([prepareVision(), prepareMarkers()]);
+    res.json({events: await visionArchive(db, req.user.uid)});
+  } catch {
+    res.status(503).json({error: 'Could not load the replay archive.'});
+  }
 });
 router.get('/:id/vision/status',requireUser,async(req,res)=>{
   res.set('Cache-Control','private, no-store');
