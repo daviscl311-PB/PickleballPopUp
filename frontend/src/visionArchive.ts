@@ -1,4 +1,5 @@
 export type Clip = {
+  available?:boolean;
   clip:string; camera_name:string|null; status:string;
   video_start:number; duration_ms:number|null; interrupted:boolean;
 };
@@ -16,6 +17,7 @@ export type Game = Match & {
 export type ArchiveEvent = {id:number; day:string; status:string; place:string; games:Game[]};
 export type Label = {kind:string; player:string};
 export type Point = {
+  start:number; end:number; total:number; hits:number[]; sideOnly:boolean; cuts:[number,number,string][]; available?:boolean; publicReplay?:boolean; personal?:Label[]; revision?:number;
   index:number; sgid:number; game:number; rally:number; shots:number|null;
   seconds:number; startMs:number; endMs:number; labels:Label[]; note:string; saved:boolean;
 };
@@ -46,7 +48,7 @@ function indexed(items:Item[], event:ArchiveEvent, game:Game, points:Point[], cl
   const merged = ordered.map(p => {
     const labels:Label[] = [];
     for (const label of p.labels) addLabel(labels,label);
-    return {...p,labels};
+    return {...p,personal:p.labels,labels};
   });
   for (const marker of game.markers) {
     const ms = marker.video ?? marker.tapped-zero;
@@ -117,7 +119,7 @@ export function assemble(events:ArchiveEvent[], catalogs:Catalog[]):Item[] {
     for (const game of event.games) {
       const clips = game.clips.filter(c => c.status==='verified' && c.clip && Number.isFinite(c.video_start)
         && (c.duration_ms==null || c.duration_ms>0))
-        .sort((a,b) => Number(baseline(b))-Number(baseline(a)) || a.video_start-b.video_start);
+        .sort((a,b) => Number(a.available===false)-Number(b.available===false) || Number(baseline(b))-Number(baseline(a)) || a.video_start-b.video_start);
       const points = byGame.get(game.sgid);
       if (points) indexed(result,event,game,points,clips);
       else uncut(result,event,game,clips);

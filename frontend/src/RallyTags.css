@@ -1,0 +1,28 @@
+.bvRallyTags{margin:auto;display:none;width:min(450px,94vw);max-width:none;max-height:min(90vh,800px);max-height:min(90dvh,800px);padding:0;border:1px solid #36464c;border-radius:18px;background:#131d22;color:#f3f7f8;font:inherit;color-scheme:dark;overflow:hidden;box-shadow:0 20px 60px #0009}
+.bvRallyTags[open]{display:flex;flex-direction:column}
+.bvRallyTags::backdrop{background:#01080cbd}
+.bvRallyTags :is(.rtHead,.rtActions){display:flex;align-items:center;justify-content:space-between;gap:12px;padding:15px 20px}
+.bvRallyTags .rtHead{border-bottom:1px solid #2c393f}
+.bvRallyTags small{color:#caff68;font-size:.85rem;font-weight:600}
+.bvRallyTags h2{font-size:1.4rem;line-height:1.35;letter-spacing:-.03em}
+.bvRallyTags button{display:inline-flex;align-items:center;justify-content:center;gap:7px;min-height:44px;min-width:44px;color:#eef4f6;font:600 .94rem/1.3 var(--font-body,sans-serif);border:1px solid #3d4c52;border-radius:9px;padding:8px 12px;background:#19262b;overflow-wrap:anywhere}
+.bvRallyTags button[aria-pressed=true]{background:#25371f;border-color:#9dc951;color:#d1ff6a}
+.bvRallyTags button:focus-visible{outline:2px solid #ccff64;outline-offset:2px}
+.bvRallyTags button:disabled{opacity:.6;cursor:default}
+.bvRallyTags svg{height:17px;width:17px;flex:none}
+.bvRallyTags .rtHead button{padding:0;background:none;border:0}
+.bvRallyTags .rtHead svg{width:22px;height:22px}
+.bvRallyTags .rtBody{padding:14px 20px 12px;overflow:auto;overscroll-behavior:contain}
+.bvRallyTags fieldset{min-width:0;border:none;padding:0;margin:0 0 15px}
+.bvRallyTags legend{font-size:.87rem;font-weight:600;color:#b4c4ca;margin-bottom:7px}
+.bvRallyTags :is(.rtPeople,.rtList){display:flex;gap:7px;flex-wrap:wrap}
+.bvRallyTags .rtPeople button{padding-inline:10px;border-radius:24px}
+.bvRallyTags .rtKinds{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:8px}
+.bvRallyTags .rtKinds button{justify-content:space-between;text-align:left}
+.bvRallyTags .rtList button{font-size:.84rem;min-height:40px;color:#d1e6ef}
+.bvRallyTags .rtRemote{display:flex;gap:6px;color:#aec1c8;font-size:.83rem;margin-top:12px}
+.bvRallyTags [role=alert]{color:#ffb1a0;margin-top:10px}
+.bvRallyTags .rtActions{border-top:1px solid #2c393f}
+.bvRallyTags .rtActions button{flex:1}
+.bvRallyTags .rtSave{background:#cefc61;border-color:transparent;color:#0a1613}
+@media(max-width:390px),(max-height:500px){.bvRallyTags :is(.rtHead,.rtActions,.rtBody){padding:10px 13px}.bvRallyTags button{font-size:.87rem;padding-inline:9px}}
