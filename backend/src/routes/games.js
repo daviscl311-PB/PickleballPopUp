@@ -6,7 +6,7 @@ const { requireUser, requireAdmin } = require("../auth");
 const { playerStats, classify } = require("../stats");
 const projections = require("../projections");
 const {lineupHistoryScope} = require("./lineupHistory");
-const {visionArchive} = require("./visionArchive");
+const {visionArchive, saveCatalog} = require("./visionArchive");
 const { parts, venueTz } = require("../tz");
 
 const router = express.Router();
@@ -45,6 +45,10 @@ function prepareVision(){
     .then(()=>db.query('ALTER TABLE BarnVisionClips ADD COLUMN IF NOT EXISTS camera_name text'))
     .then(()=>db.query('ALTER TABLE BarnVisionClips ADD COLUMN IF NOT EXISTS duration_ms integer, ADD COLUMN IF NOT EXISTS interrupted boolean NOT NULL DEFAULT false'))
     .then(()=>db.query('CREATE TABLE IF NOT EXISTS BarnScoreOnly (sgid integer PRIMARY KEY REFERENCES SubGames(sgid) ON DELETE CASCADE)'))
+    .then(()=>db.query(`CREATE TABLE IF NOT EXISTS BarnReplayIndex (
+      uid integer NOT NULL REFERENCES Users(uid) ON DELETE CASCADE,
+      gid integer NOT NULL REFERENCES Games(gid) ON DELETE CASCADE,
+      day date NOT NULL, points jsonb NOT NULL, PRIMARY KEY(uid,gid))`))
     .catch(e=>{visionTables=null;throw e});
 }
 const cameraTokenHash=s=>crypto.createHash('sha256').update(s).digest('hex');
@@ -287,9 +291,23 @@ router.get('/vision/archive', requireUser, async (req, res) => {
   res.set('Cache-Control', 'private, no-store');
   try {
     await Promise.all([prepareVision(), prepareMarkers()]);
-    res.json({events: await visionArchive(db, req.user.uid)});
+    res.json(await visionArchive(db, req.user.uid));
   } catch {
     res.status(503).json({error: 'Could not load the replay archive.'});
+  }
+});
+// The router's mutation middleware has already applied requireUser.
+// Only the authenticated account can populate its own private replay index.
+router.post('/vision/archive', async (req, res) => {
+  res.set('Cache-Control', 'private, no-store');
+  try {
+    await Promise.all([prepareVision(), prepareMarkers()]);
+    if (!await saveCatalog(db, req.user.uid, req.body.catalog)) {
+      return res.status(400).json({error: 'Replay index does not match this session.'});
+    }
+    res.json({ok: true});
+  } catch {
+    res.status(503).json({error: 'Could not save the replay index.'});
   }
 });
 router.get('/:id/vision/status',requireUser,async(req,res)=>{
