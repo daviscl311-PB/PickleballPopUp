@@ -106,3 +106,9 @@
  .bv .bvTools button,.bv .bvTools a{font-size:.81rem;gap:4px}
 }
 @media(max-width:430px){.bv .bvNav{justify-content:space-between;gap:5px}.bv .bvNav svg{display:none}.bv .bvSelect>svg:first-child{display:none}.bv .bvSelect{font-size:.85rem}.bv .bvMast h1{font-size:1.85rem}.bv .bvTools svg{display:none}.bv .bvPlay{background:transparent;min-width:17px;width:17px}.bv .bvPrimary{padding:10px 12px}}
+
+.bv .bvSync{display:flex;align-items:center;flex-wrap:wrap;gap:6px 12px;color:#adbdc4;font-size:.87rem}
+.bv .bvSync :is(button,a){color:#d3ff52;font-size:.86rem;min-height:36px}
+.bv .bvSync>button:hover,.bv .bvSync>a:hover{text-decoration:underline}
+.bv .bvSync:has(>button:only-child){justify-content:flex-end;margin-top:-6px}
+.bvSync input[hidden]{display:none}

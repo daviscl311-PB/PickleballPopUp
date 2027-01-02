@@ -15,7 +15,7 @@ const pointName=(it:Item)=>'G'+it.game.number+(it.point?' · Rally '+it.point.ra
 function time(sec:number){return Math.floor(sec/60)+':'+String(Math.floor(sec%60)).padStart(2,'0')}
 const groupBy=<T,>(a:T[],key:(r:T)=>string)=>{const map=new Map<string,T[]>();for(const r of a){const k=key(r);if(!map.has(k))map.set(k,[]);map.get(k)!.push(r)}return [...map.values()]};
 type Page='replays'|'highlights'|'analytics';
-type Props={events:ArchiveEvent[],catalogs:Catalog[],initial?:URLSearchParams,here?:boolean,liveId?:number,onManage?:string,onUpdate?:()=>void,notice?:string,loading?:boolean};
+type Props={direct?:boolean,tools?:React.ReactNode,events:ArchiveEvent[],catalogs:Catalog[],initial?:URLSearchParams,here?:boolean,liveId?:number,onManage?:string,onUpdate?:()=>void,notice?:string,loading?:boolean};
 export function startLink(group:Item[],item:Item,here=false,embed=false){
  const root=here?location.origin:replayOrigin;
  if(item.point){
@@ -94,7 +94,7 @@ function Picker({label,value,items,onChange,icon}:{label:string,value:string,ite
  return <label className="bvSelect" data-active={!!value}>{icon}<span>{items.find(([k])=>k===value)?.[1]||value||label}</span><ChevronDown/>
  <select aria-label={label} value={value} onChange={e=>onChange(e.currentTarget.value)}>{!items.some(([k])=>k===value)&&value&&<option value={value}>{value}</option>}{items.map(([k,t])=><option key={k} value={k}>{t}</option>)}</select></label>
 }
-export default function Library({events,catalogs,initial,here=false,liveId,onManage,onUpdate,notice,loading}:Props){
+export default function Library({direct:external=false,tools,events,catalogs,initial,here=false,liveId,onManage,onUpdate,notice,loading}:Props){
  const startTab=initial?.get('tab');
  const [tab,setTab]=useState<Page>(startTab==='analytics'?'analytics':startTab==='highlights'||initial?.get('tag')?'highlights':'replays');
  const [choice,setChoice]=useState<Filter>(()=>({event:Number(initial?.get('event'))||undefined,month:initial?.get('month')||'',day:initial?.get('day')||'',player:initial?.get('player')?.toLowerCase()||'',tag:initial?.get('tag')||'',longest:initial?.get('sort')==='longest'}));
@@ -112,7 +112,17 @@ export default function Library({events,catalogs,initial,here=false,liveId,onMan
  const filtered=!!(choice.player||choice.tag||choice.day||choice.month||choice.longest||choice.event);
  const individual=tab==='highlights'||!!choice.tag||!!choice.longest;
  const editing=!!watch;
- const start=(list:Item[],focus=list[0])=>{if(!focus)return;opener.current=document.activeElement as HTMLElement;play(w=>({items:list,focus,sequence:(w?.sequence??0)+1}))};
+ const start=(list:Item[],focus=list[0])=>{
+  if(!focus)return;
+  if(external){
+   const target=new URL(replayOrigin);
+   target.searchParams.set('library','1');target.searchParams.set('from','scorebook');
+   const params=new URLSearchParams(location.search);
+   for(const key of ['month','day','tag','event','player','sort','tab']){const value=params.get(key);if(value)target.searchParams.set(key,value)}
+   target.hash='watch?first='+focus.id+'&items='+list.map(r=>r.id).join(',');
+   location.assign(target.href);return;
+  }
+  opener.current=document.activeElement as HTMLElement;play(w=>({items:list,focus,sequence:(w?.sequence??0)+1}))};
  const stop=()=>{play(null);setTimeout(()=>opener.current?.focus(),0);onUpdate?.()};
  function change(next:Filter={},target:Page=tab,clear=false){
   const n=clear?next:{...choice,...next};
@@ -153,6 +163,7 @@ export default function Library({events,catalogs,initial,here=false,liveId,onMan
    {onManage&&<a href={onManage} className="bvMinor">Manage recordings</a>}
   </div>
   <nav className="bvNav" aria-label="BARn Vision">{([['replays','Replays',Clapperboard],['highlights','Highlights',Flame],['analytics','Analytics',ChartNoAxesCombined]] as const).map(([key,name,Icon])=><button key={key} aria-pressed={key===tab} onClick={()=>change({tag:'',longest:false},key)}><Icon/>{name}</button>)}</nav>
+  {tools}
   {editing&&watch&&<Watch key={watch.sequence} {...watch} here={here} close={stop}/>}
   <section className="bvFilters" aria-label="Find footage">
    <Picker label="Month" icon={<CalendarDays/>} value={month} items={[['','All months'],...months.map(m=>[m,fmt(m,true)] as [string,string])]} onChange={m=>change({month:m,day:'',event:undefined})}/>
@@ -218,6 +229,6 @@ export default function Library({events,catalogs,initial,here=false,liveId,onMan
        </section>
      })}
   </>}
-  {!here&&!catalogs.length&&!loading&&data.length>0&&<a className="bvAccess" target="_blank" rel="noreferrer" href={replayOrigin+'/?library=1'}>Open private rally player</a>}
+  {!here&&!catalogs.length&&!loading&&data.length>0&&!tools&&<a className="bvAccess" target="_blank" rel="noreferrer" href={replayOrigin+'/?library=1'}>Open private rally player</a>}
  </div>
 }
