@@ -1,107 +1,63 @@
-import {CameraSetup} from './CameraSetup';
-import {coverage,markerPosition} from './coverage';
-import {useEffect,useMemo,useState} from 'react';
-import {Link,useSearchParams} from 'react-router-dom';
-import {Radio,Camera,Film,ChartNoAxesCombined,Video} from 'lucide-react';
-import {useAuth} from './context/AuthContext';
+import {useEffect,useRef,useState} from 'react';
+import {Link,Navigate,useSearchParams} from 'react-router-dom';
 import {useApi} from './hooks/useApi';
+import {useAuth} from './context/AuthContext';
+import {canSetUp} from './courtStatus';
 import type {Game} from './types';
+import Library,{replayOrigin} from './ReplayLibrary';
+import type {ArchiveEvent,Catalog} from './visionArchive';
+import Manage from './ManageRecordings';
+import './visionLibrary.css';
 
-const site='https://barn-court-cam.feynylon16.chatgpt.site';
-const tz='America/Chicago';
-const day=new Intl.DateTimeFormat('en-US',{timeZone:tz,month:'short',day:'numeric',year:'numeric'});
-const tabs=[{id:'live',label:'Live',icon:Radio},{id:'cameras',label:'Cameras',icon:Camera},{id:'footage',label:'Game Footage',icon:Film},{id:'analytics',label:'Video Analytics',icon:ChartNoAxesCombined}] as const;
-type Tab=typeof tabs[number]['id'];
-type Cam={device:string,name:string,state:string,online:boolean,primary:boolean,label:string,detail:string,sgid:number|null,seen?:string};
-type Clip={clip:string,sgid:number,status:string,camera_name:string|null,video_start:number,duration_ms?:number|null,interrupted?:boolean};
-type Status={scoreOnly?:number[],paired:boolean,online:boolean,state:string,detail:string,clips:Clip[],cameras:Cam[]};
-type Sub={sgid:number,team1:string[],team2:string[],status:string,team1score:number|null,team2score:number|null,startedat:string|null,endedat:string|null};
-type Marker={marker:string,sgid:number,player:string|null,kind:string,tapped:number,video:number|null};
-const gameFinished=(g:Sub)=>!!g.endedat||g.status==='completed'||g.team1score!=null&&g.team2score!=null;
-const cameraState=(c:Cam)=>!c.online?'Offline':c.state==='ready'?'Ready':c.state==='recording'?'Recording':c.state==='saving'?'Saving':c.state==='error'?'Needs attention':'Waiting';
-const watchUrl=(tab:Tab,event:string,clip?:Clip,at?:number)=>site+'/?'+new URLSearchParams({role:'vision',tab,...(event?{event}:{}),...(clip?{clip:clip.clip}:{}),...(at!==undefined?{at:String(at)}:{})}).toString();
-const stamp=(seconds:number)=>Math.floor(seconds/60)+':'+String(Math.floor(seconds%60)).padStart(2,'0');
-
-export default function BarnVision(){
- const {username,isAdmin,apiFetch}=useAuth();
- const {data:raw,error:eventsError,refetch}=useApi<Game[]>('/api/games?username='+encodeURIComponent(username||''));
- const [params,setParams]=useSearchParams();
- const tab=(tabs.some(t=>t.id===params.get('tab'))?params.get('tab'):'live') as Tab;
- const events=useMemo(()=> (raw||[]).map(g=>({id:String(g.gid??g.GID??''),status:g.status??g.Status,place:g.location??g.Location,host:(g as Game & {createdby?:string,CreatedBy?:string}).createdby??(g as Game & {CreatedBy?:string}).CreatedBy,date:new Date(g.gametime??g.GameTime??0)})).filter(e=>e.id&&Number.isFinite(+e.date)).sort((a,b)=>+b.date-+a.date),[raw]);
- const selected=events.find(e=>e.id===params.get('event'))||events.find(e=>e.status==='in_progress')||events.find(e=>day.format(e.date)===day.format(new Date()))||events.find(e=>e.status==='completed')||events[0];
- const id=selected?.id||'';
- const canManage=isAdmin||!!selected?.host&&selected.host.toLowerCase()===(username||'').toLowerCase();
- const [status,setStatus]=useState<Status|null>(null),[games,setGames]=useState<Sub[]>([]),[markers,setMarkers]=useState<Marker[]>([]),[error,setError]=useState(''),[filter,setFilter]=useState(''),[angle,setAngle]=useState(''),[gameFilter,setGameFilter]=useState('');
- 
- const setTab=(t:Tab)=>setParams(p=>{const n=new URLSearchParams(p);n.set('tab',t);if(id)n.set('event',id);return n;},{replace:true});
- useEffect(()=>{const tick=setInterval(()=>{if(!document.hidden)refetch();},15000);return()=>clearInterval(tick);},[refetch]);
+// Only a signed-in viewer of the private replay can supply its index.
+// Nothing from the index, including personal bookmarks, is written to the scorebook.
+function Browse(){
+ const {isAdmin,username}=useAuth();
+ const {data,error,refetch}=useApi<{events:ArchiveEvent[]}>('/api/games/vision/archive');
+ const sessions=useApi<Game[]>('/api/games?username='+encodeURIComponent(username||''));
+ const [initial]=useSearchParams();
+ const [catalogs,setCatalogs]=useState<Catalog[]>([]);
+ const [blocked,setBlocked]=useState(false);
+ const [rev,setRev]=useState(0);
+ const box=useRef<HTMLIFrameElement>(null);
+ const live=sessions.data?.find(g=>(g.status??g.Status)==='in_progress');
+ const liveId=Number(live?.gid??live?.GID)||undefined;
+ const {data:active,refetch:refreshLive}=useApi<{status:string,startedat:string|null,endedat:string|null}[]>(liveId?'/api/games/'+liveId+'/subgames':'');
+ const canManage=isAdmin||sessions.data?.some(g=>canSetUp(g,username,isAdmin));
+ const latest=useRef(0);
  useEffect(()=>{
-  setStatus(null);setGames([]);setMarkers([]);setFilter('');setAngle('');setGameFilter('');setError('');
-  if(!id)return;let active=true,working=false;
-  async function poll(){if(working||document.hidden)return;working=true;try{
-   const results=await Promise.allSettled([apiFetch<Status>('/api/games/'+id+'/vision/status'),apiFetch<Sub[]>('/api/games/'+id+'/subgames'),apiFetch<{rows:Marker[]}>('/api/games/'+id+'/markers')]);
-   if(!active)return;
-   if(results[0].status==='fulfilled')setStatus(results[0].value);else setStatus(null);
-   if(results[1].status==='fulfilled')setGames(results[1].value);
-   if(results[2].status==='fulfilled')setMarkers(results[2].value.rows);
-   setError(results.some(r=>r.status==='rejected')?'Some session data is unavailable. Retrying…':'');
-  }finally{working=false}}
-  void poll();const tick=setInterval(poll,3500);return()=>{active=false;clearInterval(tick)};
- },[id,apiFetch]);
- const cams=status?.cameras||[],clips=status?.clips||[],recording=cams.filter(c=>c.online&&c.state==='recording').length,online=cams.filter(c=>c.online).length,verified=clips.filter(c=>c.status==='verified').length;
- const [marking,setMarking]=useState<number>(),[coverageError,setCoverageError]=useState('');
- const scoreOnly=(g:Sub)=>!!status?.scoreOnly?.includes(g.sgid)&&!clips.some(c=>c.sgid===g.sgid);
- async function markGame(sgid:number,value:boolean){
-   setMarking(sgid);setCoverageError('');
-   try{
-     await apiFetch('/api/games/'+id+'/vision/score-only/'+sgid,{method:'PUT',body:JSON.stringify({value})});
-     setStatus(old=>old&&({...old,scoreOnly:[...(old.scoreOnly||[]).filter(n=>n!==sgid),...(value?[sgid]:[])]}));
-   }catch(e){setCoverageError(e instanceof Error?e.message:'Could not update coverage. Try again.')}
-   finally{setMarking(undefined)}
- }
- const missing=games.filter(g=>gameFinished(g)&&!scoreOnly(g)&&!clips.some(c=>c.sgid===g.sgid&&['local','uploading','verified'].includes(c.status)));
- const current=games.find(g=>g.status==='in_progress');
- const matching=games.filter(g=>(!filter||[...g.team1,...g.team2].some(n=>n.toLowerCase().includes(filter.toLowerCase())))&&(!gameFilter||String(g.sgid)===gameFilter)&&(!angle||clips.some(c=>c.sgid===g.sgid&&c.camera_name===angle)));
- const angles=[...new Set(clips.map(c=>c.camera_name).filter((x):x is string=>!!x))].sort();
- const counts=markers.reduce<Record<string,number>>((acc,m)=>{acc[m.kind]=(acc[m.kind]||0)+1;return acc;},{});
- return <div className="bv-page">
- <style>{`
- .bv-page {max-width:1120px;margin:auto;min-width:0}.bv-page h1{margin-bottom:12px}.bv-page h2{font-size:1.15rem;margin:0 0 9px}.bv-page p{margin:7px 0}.bv-page .bv-tabs{display:grid;grid-template-columns:repeat(4,minmax(0,1fr));gap:7px;margin:16px 0 18px}.bv-page .bv-tabs button{min-height:58px;display:flex;align-items:center;justify-content:center;gap:7px;border:1px solid #b8c2b8;border-radius:10px;background:var(--white,#fff);color:#253b32;font:inherit;font-size:14px;font-weight:700;padding:8px 5px;cursor:pointer}.bv-page .bv-tabs button[aria-pressed=true]{background:#244537;color:white;border-color:#244537}.bv-page .bv-tabs svg{flex:none}.bv-page .bv-panel{display:grid;gap:12px}.bv-page .bv-card{padding:16px;min-width:0}.bv-page .bv-summary{display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:8px}.bv-page .bv-kpi{padding:12px;border:1px solid #d4dbd1;border-radius:11px;background:#f5f8f2;color:#223a2e}.bv-page .bv-kpi b{display:block;font-size:1.55rem;line-height:1.2}.bv-page .bv-kpi span{font-size:13px}.bv-page .bv-flex{display:flex;flex-wrap:wrap;align-items:center;gap:8px}.bv-page .bv-line{display:flex;justify-content:space-between;align-items:center;gap:8px;flex-wrap:wrap}.bv-page .bv-row{border-top:1px solid #d4dbd1;padding:10px 0}.bv-page .bv-label{font-weight:650;font-size:14px;display:grid;gap:5px;min-width:0}.bv-page select,.bv-page input{font:inherit;min-height:46px;border:1px solid #aab9ac;border-radius:8px;padding:9px 10px;width:100%;color:inherit;background:var(--white,#fff);box-sizing:border-box}.bv-page .bv-filter{display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:8px}.bv-page .btn{min-height:44px;white-space:normal;text-align:center;display:inline-flex;gap:6px;justify-content:center;align-items:center}.bv-page .bv-big{width:100%;min-height:60px;display:flex;font-size:17px}.bv-page .bv-match{padding:17px;background:#244537;color:#fff;border-radius:12px}.bv-page .bv-match p{color:#d4e4d1}.bv-page .bv-markers{display:flex;flex-wrap:wrap;gap:6px}.bv-page .bv-markers a{font-size:13px}.bv-page .bv-note{font-size:14px;color:var(--text-muted,#526058)}.bv-page .bv-count{background:#edf3ea;border-radius:8px;padding:8px 12px}.bv-page .bv-status{font-size:13px;font-weight:750}.bv-page .bv-status[data-online=true]{color:#21603b}.bv-page .bv-status[data-online=false]{color:#805c35}.bv-page .bv-camera-name{overflow-wrap:anywhere}.bv-page .bv-game{display:grid;gap:7px}.bv-page .bv-clip{border:1px solid #d4dbd1;border-radius:10px;padding:11px;display:grid;gap:6px}.bv-page .bv-titlebar{display:flex;justify-content:space-between;align-items:center;gap:10px;flex-wrap:wrap}.bv-page .bv-link{overflow-wrap:anywhere}.bv-page .bv-empty{padding:25px 14px;text-align:center}.bv-page .bv-empty svg{color:#39684a}.bv-page .bv-alert{padding:10px;background:#fff1dc;color:#6c4622;border-radius:8px}.bv-page .bv-kpi span{display:block}
- @media(max-width:620px){.bv-page .bv-tabs{grid-template-columns:repeat(2,minmax(0,1fr));gap:6px}.bv-page .bv-tabs button{min-height:52px;font-size:15px}.bv-page .bv-filter{grid-template-columns:1fr}.bv-page .bv-card{padding:12px}.bv-page .bv-summary{gap:5px}.bv-page .bv-kpi{padding:9px}.bv-page .bv-kpi span{font-size:12px}.bv-page .bv-flex>.btn{flex:1 1 auto}.bv-page .bv-titlebar h1{margin-bottom:0}}
- `}</style>
- <div className="bv-titlebar"><h1 className="page-title">BARn Vision</h1><div className="bv-flex">{isAdmin&&<a className="btn btn-primary" href={site+'/?mode=training&role=remote'}>Model training</a>}<Link to={id?'/events/'+id:'/gameday'} className="btn btn-secondary">Gameday</Link></div></div>
- <nav className="bv-tabs" aria-label="BARn Vision">{tabs.map(t=><button key={t.id} aria-pressed={tab===t.id} onClick={()=>setTab(t.id)}><t.icon size={20}/>{t.label}</button>)}</nav>
- <label className="bv-label">Session<select aria-label="Session" value={id} onChange={e=>setParams({tab,event:e.target.value},{replace:true})}><option value="" disabled>{raw?'Choose a session':'Loading sessions…'}</option>{events.map(e=><option key={e.id} value={e.id}>{day.format(e.date)} · {e.status==='in_progress'?'LIVE':e.status==='completed'?'Finished':'Scheduled'} · {e.place}</option>)}</select></label>
- {eventsError&&<p role="alert" className="bv-alert">{eventsError}</p>}{error&&<p className="bv-alert" role="status">{error}</p>}
- <div className="bv-panel" style={{marginTop:12}}>
- {tab==='live'&&<>
- <div className="bv-summary"><div className="bv-kpi"><b>{status?online:'—'}</b><span>Cameras online</span></div><div className="bv-kpi"><b>{status?recording:'—'}</b><span>Recording</span></div><div className="bv-kpi"><b>{status?verified:'—'}</b><span>Saved clips</span></div></div>
- {current?<section className="bv-match"><p>PLAYING NOW · Game {games.indexOf(current)+1}</p><h2>{current.team1.join(' & ')} vs {current.team2.join(' & ')}</h2></section>:<section className="card bv-card"><h2>{selected?.status==='completed'?'Session finished':'Waiting for a game'}</h2><p>Recording starts only after court positions are confirmed.</p></section>}
- <section className="card bv-card"><h2>Live camera feeds</h2><p>Open the private multi-camera viewer to watch every angle or enlarge one camera.</p><a className="btn btn-primary bv-big" href={watchUrl('live',id)}><Video size={22}/> Watch live</a><p className="bv-note">Viewing does not control or interrupt the recording. Viewing the private recording library requires authorized camera-site access.</p></section>
- <section className="card bv-card"><h2>Camera status</h2>{cams.length?cams.map(c=><div className="bv-row bv-line" key={c.device}><strong className="bv-camera-name">{c.name}{c.primary?' · Main clock':''}</strong><span className="bv-status" data-online={c.online}>{cameraState(c)}</span></div>):<p>No cameras connected to this session.</p>}<button className="btn btn-secondary" onClick={()=>setTab('cameras')}>Manage cameras</button></section>
- </>}
- {tab==='cameras'&&<>
- <CameraSetup key={id} eventId={id} status={status} canManage={canManage} completed={selected?.status==='completed'}/>
- <section className="card bv-card"><h2>Before play</h2><ul><li>Connect phones to barn Wi-Fi and power.</li><li>Set each angle to show the whole court, ideally landscape and 720p/60 FPS if supported.</li><li>Keep each recording page open with the screen awake.</li><li>Check the Live tab before confirming court positions.</li></ul>{isAdmin&&<Link className="btn btn-secondary" to="/practice">Open test games</Link>}</section>
- </>}
- {tab==='footage'&&<>
- {coverageError&&<p className="bv-alert" role="alert">{coverageError}</p>}
- {status&&missing.length>0&&<p className="bv-alert" role="alert">{missing.length} completed {missing.length===1?'game has':'games have'} no confirmed saved camera footage. Check the recording devices.</p>}
- <section className="card bv-card"><div className="bv-line"><h2>Game recordings</h2><span>{verified} verified</span></div><div className="bv-filter"><label className="bv-label">Player<input value={filter} onChange={e=>setFilter(e.target.value)} placeholder="Search player"/></label><label className="bv-label">Game<select value={gameFilter} onChange={e=>setGameFilter(e.target.value)}><option value="">All games</option>{games.map((g,i)=><option key={g.sgid} value={g.sgid}>Game {i+1} — {g.team1.join(' & ')} vs {g.team2.join(' & ')}</option>)}</select></label><label className="bv-label">Camera angle<select value={angle} onChange={e=>setAngle(e.target.value)}><option value="">All angles</option>{angles.map(a=><option key={a}>{a}</option>)}</select></label></div>
- <div className="bv-flex" style={{marginTop:10}}><a className="btn btn-primary" href={watchUrl('footage',id)}>Open video library</a><Link className="btn btn-secondary" to={id?'/history/'+id:'/history'}>Results</Link></div></section>
- {matching.length?matching.map(g=>{const takes=clips.filter(c=>c.sgid===g.sgid&&(!angle||c.camera_name===angle));const marks=markers.filter(m=>m.sgid===g.sgid);return <article className="card bv-card bv-game" key={g.sgid}><div className="bv-line"><strong>Game {games.indexOf(g)+1}</strong><span>{g.team1score!=null&&g.team2score!=null?g.team1score+' – '+g.team2score:g.status==='in_progress'?'Live':'Not scored'}</span></div><div>{g.team1.join(' & ')} vs {g.team2.join(' & ')}</div>
- {takes.length?takes.map(c=><div className="bv-clip" key={c.clip}><div className="bv-line"><strong>{c.camera_name||'Court camera'}</strong><small>{c.status==='verified'?'Cloud verified':c.status==='recording'?'Recording reported':c.status==='local'?'On recording device':c.status==='error'?'Transfer / recording needs attention':c.status}</small></div>{c.duration_ms!=null&&<small>Clip length {stamp(c.duration_ms/1000)}</small>}<p className={/Partial|Short|unconfirmed/.test(coverage(c,g))?'bv-alert':'bv-note'}>{coverage(c,g)}</p>{c.status==='verified'&&<a className="btn btn-primary" href={watchUrl('footage',id,c)}>Play recording</a>}{marks.length>0&&c.status==='verified'&&<div className="bv-markers">{marks.map(m=>{const at=markerPosition(m.tapped,c);return at!==null?<a key={m.marker} className="btn btn-secondary" href={watchUrl('footage',id,c,at)}>{stamp(at)} · {m.player||'All players'} · {m.kind}</a>:null})}</div>}</div>):<div>
-   <p className={gameFinished(g)&&status&&!scoreOnly(g)?'bv-alert':'bv-note'}>{scoreOnly(g)?'Score only · excluded from video stats':angle?'No recording for this angle.':'No camera clip reported for this game.'}</p>
-   {status&&canManage&&gameFinished(g)&&!clips.some(c=>c.sgid===g.sgid)&&<button className="btn btn-secondary" disabled={marking!==undefined} onClick={()=>void markGame(g.sgid,!scoreOnly(g))}>{scoreOnly(g)?'Undo score only':'Mark score only'}</button>}
- </div>}
- {marks.length>0&&<details><summary>{marks.length} court events</summary>{marks.map(m=><div className="bv-row" key={m.marker}>{m.player||'All players'} · {m.kind} · {new Date(m.tapped).toLocaleTimeString('en-US',{timeZone:tz,hour:'numeric',minute:'2-digit',second:'2-digit'})}</div>)}</details>}
- </article>}):<section className="card bv-card bv-empty"><Film size={34}/><p>No games match this session and filter.</p></section>}
- </>}
- {tab==='analytics'&&<>
- <section className="card bv-card"><h2>Video review</h2>{id==='22'&&<p>Reviewed rallies include third shots, targeting, pace and replay corrections.</p>}<p>Review a recorded game, identify players using the confirmed starting positions, and record or import verified shot statistics. One set of stats per game prevents counting the same rally twice from multiple angles.</p><a className="btn btn-primary bv-big" href={watchUrl('analytics',id)}><ChartNoAxesCombined size={22}/> Open video review</a><p className="bv-note">Automatic ball tracking is not connected yet. Review and imported statistics are separate from official scores and BAR ratings.</p></section>
- <div className="bv-summary"><div className="bv-kpi"><b>{games.length}</b><span>Games</span></div><div className="bv-kpi"><b>{verified}</b><span>Verified clips</span></div><div className="bv-kpi"><b>{markers.length}</b><span>Court events</span></div></div>
- <section className="card bv-card"><h2>Logged court events</h2>{Object.keys(counts).length?<div className="bv-flex">{Object.entries(counts).sort((a,b)=>b[1]-a[1]).map(([kind,n])=><span key={kind} className="bv-count">{kind}: <b>{n}</b></span>)}</div>:<p>No court events logged for this session.</p>}<button className="btn btn-secondary" style={{marginTop:12}} onClick={()=>setTab('footage')}>View timestamps</button></section>
- <section className="card bv-card"><h2>Player performance</h2><p>Official scores, partner/opponent records and BAR ratings remain on BARnalytics.</p><Link className="btn btn-secondary" to="/player-analytics">Open BARnalytics</Link></section>
- </>}
- </div></div>
+  setBlocked(false);
+  const timer=setTimeout(()=>setBlocked(true),9500);
+  function sync(e:MessageEvent){
+   if(e.origin!==replayOrigin||e.source!==box.current?.contentWindow||e.data?.type!=='barn:archive')return;
+   const c=e.data.catalog;
+   if(!c||!Number.isInteger(c.event)||!Array.isArray(c.points)||!Array.isArray(c.games))return;
+   clearTimeout(timer);setCatalogs([c]);setBlocked(false);
+  }
+  window.addEventListener('message',sync);
+  return()=>{clearTimeout(timer);window.removeEventListener('message',sync)};
+ },[rev]);
+ const refresh=()=>{refetch();setRev(n=>n+1)};
+ useEffect(()=>{
+  const tick=()=>{if(document.hidden)return;sessions.refetch();if(liveId)refreshLive();
+   if(Date.now()-latest.current>55000){refetch();latest.current=Date.now()}};
+  const handle=window.setInterval(tick,20000);
+  document.addEventListener('visibilitychange',tick);
+  return()=>{clearInterval(handle);document.removeEventListener('visibilitychange',tick)};
+ },[sessions.refetch,refreshLive,liveId,refetch]);
+ const indexed=data?catalogs.filter(c=>data.events.some(e=>e.id===c.event)):[];
+ const msg=error?'Recording list unavailable. Please try again.':blocked&&!indexed.length?'The private rally index is unavailable here.':'';
+ return <>
+  <iframe hidden aria-hidden="true" tabIndex={-1} key={rev} title="Private replay index" src={replayOrigin+'/?catalog=1'} ref={box} onLoad={()=>box.current?.contentWindow?.postMessage({type:'barn:request'},replayOrigin)}/>
+  <Library events={data?.events??[]} catalogs={indexed} loading={(!data&&!error)||(!blocked&&!catalogs.length&&!error)}
+    notice={msg} initial={initial} onUpdate={refresh} onManage={canManage?'/barn-vision?tab=manage':undefined}
+    liveId={active?.some(g=>g.status==='in_progress'&&g.startedat&&!g.endedat)?liveId:undefined}/>
+ </>
+}
+export default function BarnVision(){
+ const [params]=useSearchParams();
+ const tab=params.get('tab'),id=Number(params.get('event'))||undefined;
+ if(tab==='cameras')return <Navigate replace to={'/court-setup'+(id?'?event='+id:'')}/>;
+ if(tab==='manage')return <><Link style={{color:'#d3ff52'}} to="/barn-vision">BARn Vision</Link><h1 className="page-title" style={{color:'white'}}>Manage recordings</h1><Manage eventId={id}/></>;
+ return <Browse/>;
 }

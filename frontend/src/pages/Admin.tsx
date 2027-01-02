@@ -6,6 +6,7 @@ import { useApi, useNotification } from '../hooks/useApi';
 import type { Game } from '../types';
 import AdminWeek from './AdminWeek';
 import AdminPlayers from './AdminPlayers';
+import {VisionAdmin} from '../CourtSetup';
 
 interface AdminPlayer { uid: number; username: string; smsoptin: boolean; phonelast4: string | null; status: string | null }
 interface OutboxRow { id: number; username: string | null; kind: string; direction: string; body: string; status: string; error: string | null; createdat: string }
@@ -191,7 +192,7 @@ function EventTexts() {
 
 export default function Admin() {
   const { isAdmin, apiFetch } = useAuth();
-  const [tab, setTab] = useState<'week' | 'event' | 'players' | 'recap'>(window.location.hash==='#recap'?'recap':'week');
+  const [tab, setTab] = useState<'week' | 'event' | 'players' | 'recap' | 'vision'>(window.location.hash==='#vision'?'vision':window.location.hash==='#recap'?'recap':'week');
   // Texts that failed in the last 24 hours. The usual cause is an empty Twilio balance, and nothing else tells the admin.
   const [failed, setFailed] = useState<{ n: number; latest: string } | null>(null);
   useEffect(() => {
@@ -202,13 +203,13 @@ export default function Admin() {
     }).catch(() => {});
   }, [isAdmin, apiFetch, tab]);
   if (!isAdmin) return <div className="empty-state"><div className="empty-title">Admins only</div></div>;
-  const tabBtn = (id: 'week' | 'event' | 'players' | 'recap', label: string) => (
+  const tabBtn = (id: typeof tab, label: string) => (
     <button role="tab" aria-selected={tab === id} onClick={() => setTab(id)} className={`btn btn-block ${tab === id ? 'btn-primary' : 'btn-secondary'}`} style={{ minHeight: 44, justifyContent: 'center' }}>{label}</button>
   );
   return (
     <div className="fade-in">
       <div className="page-title">Admin</div>
-      <div className="page-subtitle">Weekly schedule, texts and players</div>
+      <div className="page-subtitle">Schedule, texts, players and court tools</div>
       {failed && (
         <div role="alert" style={{ marginTop: 16, padding: 14, background: 'var(--danger-light)', color: 'var(--danger)', borderRadius: 'var(--radius-md)', fontSize: 14 }}>
           <strong>{failed.n} {failed.n === 1 ? 'text' : 'texts'} failed in the last 24 hours.</strong> Players may not have received {failed.n === 1 ? 'it' : 'them'}.
@@ -216,8 +217,8 @@ export default function Admin() {
           <div style={{ marginTop: 8 }}><button className="btn btn-secondary btn-sm" style={{ minHeight: 44 }} onClick={() => setTab('event')}>See the text log</button></div>
         </div>
       )}
-      <div role="tablist" style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fit, minmax(150px, 1fr))', gap: 8, marginTop: 16 }}>{tabBtn('week', 'Weekly schedule')}{tabBtn('event', 'Single-event texts')}{tabBtn('players', 'Players')}{tabBtn('recap','Daily recap')}</div>
-      {tab === 'recap' ? <RecapDesk /> : tab === 'week' ? <AdminWeek /> : tab === 'event' ? <EventTexts /> : <AdminPlayers />}
+      <div role="tablist" style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fit, minmax(150px, 1fr))', gap: 8, marginTop: 16 }}>{tabBtn('week', 'Weekly schedule')}{tabBtn('event', 'Single-event texts')}{tabBtn('players', 'Players')}{tabBtn('recap','Daily recap')}{tabBtn('vision','BARn Vision')}</div>
+      {tab === 'vision' ? <VisionAdmin /> : tab === 'recap' ? <RecapDesk /> : tab === 'week' ? <AdminWeek /> : tab === 'event' ? <EventTexts /> : <AdminPlayers />}
     </div>
   );
 }

@@ -2,25 +2,19 @@ import {useState} from 'react';
 import {Bluetooth, Copy, Plus, Smartphone} from 'lucide-react';
 import {QRCodeSVG} from 'qrcode.react';
 import {useAuth} from './context/AuthContext';
+import {cameraSite,type Camera} from './courtStatus';
 
-type Camera={
-  device:string; name:string; state:string; online:boolean; primary:boolean;
-  transport?:'phone'|'dji'; label?:string; detail?:string; removable?:boolean;
-};
 type Props={
   eventId:string; status:{paired:boolean;cameras?:Camera[]}|null;
   canManage:boolean; completed?:boolean;
 };
-const angles=['Baseline','Sideline','Far end','Near end','Left side','Right side'];
+const angles=['Baseline','Sideline','Overhead','Far end','Near end','Left side','Right side'];
 const row={display:'flex',gap:8,flexWrap:'wrap' as const,alignItems:'center'};
 const stack={display:'grid',gap:10,minWidth:0};
 const stateLabels:Record<string,string>={ready:'Ready',recording:'● Recording',saving:'Saving',error:'Needs help',waiting:'Waiting'};
 const stateText=(c:Camera)=>c.online?(stateLabels[c.state]||'Offline'):'Offline';
 const sameName=(a:string,b:string)=>a.trim().toLowerCase()===b.trim().toLowerCase();
-const cameraSite='https://barn-court-cam.feynylon16.chatgpt.site';
-
-// Both the event and BARn Vision use this same flow. The private phone link
-// lives only in this instance and the QR is rendered locally in the browser.
+// Keep private pairing links in this instance and render the QR locally.
 export function CameraSetup({eventId,status,canManage,completed}:Props){
   const {apiFetch}=useAuth();
   const [adding,setAdding]=useState(false);
@@ -63,11 +57,12 @@ export function CameraSetup({eventId,status,canManage,completed}:Props){
     }catch(e){setError(e instanceof Error?e.message:'Could not update cameras. Try again.')}
     finally{setBusy(false)}
   }
-  return <section className="card bv-card" style={{...stack,padding:15}}>
+  return <section className="card cs-cameras" style={{...stack,padding:15}}>
     <div style={{...row,justifyContent:'space-between'}}>
-      <strong style={{fontSize:19}}>Cameras</strong>
-      <span role="status">{status?online.length+' online · '+cameras.length+'/6 paired':'Checking cameras…'}</span>
+      <h2>Cameras</h2>
+      <span className="cs-count" role="status">{status?online.length+' online · '+cameras.length+'/6 paired':'Checking cameras…'}</span>
     </div>
+    {editable&&!cameras.length&&!adding&&<p>Choose an angle, then connect a phone by QR code or a DJI by Bluetooth.</p>}
     {cameras.map(c=><div key={c.device} style={{...stack,borderTop:'1px solid var(--border, #cdd6c9)',paddingTop:10}}>
       <div style={{...row,justifyContent:'space-between'}}>
         <b style={{overflowWrap:'anywhere'}}>{c.name} · {c.transport==='dji'?'DJI':'Phone'}</b>
@@ -115,7 +110,7 @@ export function CameraSetup({eventId,status,canManage,completed}:Props){
         <small>Keep this code private. It works until this event’s pairing expires or is reset.</small>
       </div>}
       {adding&&<button type="button" className="btn btn-secondary" disabled={busy} onClick={()=>toggleAdd(false)}>{link?'Done':'Cancel'}</button>}
-      <span>Check for <b>Ready</b>. Confirm positions to start recording. End the game to stop. DJI clips stay on each camera.</span>
+      {!adding&&<p>Check for <b>Ready</b>. Confirm positions to start recording and save the score to stop. DJI footage stays on each camera.</p>}
       {status?.paired&&!adding&&<details>
         <summary>Phone link settings</summary>
         <p>Reset only if a private link was shared by mistake. Each phone will need a new link.</p>
@@ -123,6 +118,6 @@ export function CameraSetup({eventId,status,canManage,completed}:Props){
       </details>}
       {error&&<p role="alert">{error}</p>}
     </>}
-    {!editable&&<small>{completed?'This session has ended.':'The host or an admin can add cameras.'}</small>}
+    {!editable&&status&&<small>{completed?'This session has ended.':'The host or an admin can add cameras.'}</small>}
   </section>;
 }
