@@ -117,20 +117,114 @@
  .fpTime span{display:none}
  .fpHeader button{font-size:.76rem}
 }
-body:has(.fp[data-full=true]){overflow:hidden}
-.fp[data-full=true]{position:fixed;inset:0;z-index:950;display:flex;flex-direction:column;justify-content:center;width:100%;height:100dvh;max-width:none;max-height:none;border:0;border-radius:0;padding:max(4px,env(safe-area-inset-top)) env(safe-area-inset-right) max(4px,env(safe-area-inset-bottom)) env(safe-area-inset-left);margin:0;background:#050a0b}
-.fp[data-full=true] .fpStage{flex:1 1 auto;min-height:0;container-type:size}
-.fp[data-full=true] .fpPicture{width:min(100cqw,177.7777cqh);max-height:100cqh}
-.fp[data-full=true] :is(.fpTools,.fpHeader){display:none}
-.fp[data-full=true] .fpDesk{flex:none}
-@media(max-height:540px) and (orientation:landscape){
- .fp[data-full=true] .fpDesk{gap:0 8px;padding:0 6px 2px}
- .fp[data-full=true] :is(.fpTimeline,button,.fpSpeed){height:34px;min-height:34px}
- .fp[data-full=true] .fpModes{margin-top:0}
- .fp[data-full=true] .fpPlay{height:36px;width:36px}
- .fp[data-full=true] .fpZoom button{min-width:31px;padding:0 4px}
- .fp[data-full=true] .fpAngles button{font-size:.74rem;padding:0 5px}
- .fp[data-full=true] .fpTransport{gap:0}
- .fp[data-full=true] .fpDesk{padding-bottom:1px}
- .fp[data-full=true] .fpCenter button:not(.fpPlay){min-width:32px}
+
+/* The viewport is the stage. Controls float over the video, including on
+   phones that only support the fixed-position fullscreen fallback. */
+html:has(.fp[data-full=true]),body:has(.fp[data-full=true]){overflow:hidden;overscroll-behavior:none}
+.fp[data-full=true]{
+  --pad:clamp(12px,2.2vmin,24px);
+  --bottom:calc(var(--pad) + env(safe-area-inset-bottom,0px));
+  --left:calc(var(--pad) + env(safe-area-inset-left,0px));
+  --right:calc(var(--pad) + env(safe-area-inset-right,0px));
+  position:fixed;inset:0;z-index:2147483646;width:100%;height:100vh;height:100dvh;
+  max-width:none;max-height:none;border:0;border-radius:0;padding:0;margin:0;background:#020505;isolation:isolate;
 }
+.fp[data-full=true] .fpHeader,.fp[data-full=true] .fpPaused{display:none}
+.fp[data-full=true] .fpStage,.fp[data-full=true] .fpPicture{
+  display:block;width:100%;height:100%;max-height:none;aspect-ratio:auto;container-type:size;
+}
+.fp[data-full=true] .fpLayer{
+  --w:max(100cqw,177.777778cqh);
+  --h:max(100cqh,56.25cqw);
+  width:var(--w);height:var(--h);inset:calc((100% - var(--h))/2) auto auto calc((100% - var(--w))/2);
+}
+.fp[data-full=true][data-fit=true] .fpLayer{--w:min(100cqw,177.777778cqh);--h:min(100cqh,56.25cqw)}
+.fp[data-full=true] .fpPicture[data-angle=raw] .fpLayer{--w:100%;--h:100%}
+.fp[data-full=true][data-fit=false] .fpPicture[data-angle=raw] video{object-fit:cover}
+/* Never crop one of the two cameras out of a split view. */
+.fp[data-full=true] .fpPicture[data-angle=split] .fpLayer{--w:min(100cqw,355.555556cqh);--h:min(100cqh,28.125cqw)}
+.fp[data-full=true] .fpPicture[data-angle=split] video{top:0;height:100%}
+.fp[data-full=true] .fpSplit{inset:0;align-items:center;justify-content:center}
+.fp[data-full=true] .fpSplit::after{height:min(100cqh,28.125cqw)}
+.fp[data-full=true] .fpSplit span{position:absolute;width:auto;margin:0;top:min(calc(100% - 30px),calc(50% + min(50cqh,14.0625cqw) + 7px));background:#081416cc;color:white;font:600 .84rem/1.2 var(--font-body,Arial,sans-serif);padding:4px 9px;border-radius:6px}
+.fp[data-full=true] .fpSplit span:first-child{right:calc(50% + 10px)}
+.fp[data-full=true] .fpSplit span:nth-child(2){left:calc(50% + 10px)}
+.fp[data-full=true] .fpPicture[data-angle=base] .fpMasks::before,.fp[data-full=true] .fpPicture[data-angle=base] .fpMasks::after{
+  content:'';background:#082025;
+}
+@supports ((backdrop-filter:blur(1px)) or (-webkit-backdrop-filter:blur(1px))){
+  .fp[data-full=true] .fpPicture[data-angle=base] .fpMasks::before,.fp[data-full=true] .fpPicture[data-angle=base] .fpMasks::after{
+    background:#081b1f96;-webkit-backdrop-filter:blur(1.2cqw);backdrop-filter:blur(1.2cqw);
+  }
+}
+.fp[data-full=true] .fpPicture :is(.fpGame,.fpHits){
+  top:calc(var(--pad) + env(safe-area-inset-top,0px));width:auto;height:clamp(26px,4.6vmin,40px);
+  font-size:clamp(14px,2.6vmin,22px);border-radius:7px;letter-spacing:-.025em;
+  background:#081b1fe6;box-shadow:0 1px 6px #0003;
+}
+.fp[data-full=true] .fpGame{left:var(--left)}
+.fp[data-full=true] .fpHits{right:var(--right);gap:7px;padding:0 10px}
+.fp[data-full=true] .fpHits span{font-size:.72em}
+.fp[data-full=true] .fpGame b,.fp[data-full=true] .fpGame span{width:auto;padding:0 9px}
+/* Align the live counters with those printed on a full-width baseline frame.
+   For cropped views the compact counters stay inside the visible viewport. */
+@container (aspect-ratio: 16/9) and (min-width: 600px){
+  .fp[data-full=true] .fpPicture[data-angle=base]:has([data-zoomed=false]) :is(.fpGame,.fpHits){
+    top:calc(50% - 26.69cqw);height:4.56cqw;background:#082025;font-size:2.55cqw;
+  }
+  .fp[data-full=true] .fpPicture[data-angle=base]:has([data-zoomed=false]) .fpGame{left:1.45%;width:20.1%;height:4cqw}
+  .fp[data-full=true] .fpPicture[data-angle=base]:has([data-zoomed=false]) .fpHits{right:1.28%;width:18%}
+}
+.fp[data-full=true] .fpSignal{inset:50% auto auto 50%;transform:translate(-50%,-50%);border-radius:50%;padding:12px}
+.fp[data-full=true][data-controls=false] .fpWindow{cursor:none}
+.fpOverlay{
+  position:absolute;inset:0;z-index:2;pointer-events:none;
+  display:flex;align-items:flex-end;justify-content:space-between;
+  padding:0 var(--right) var(--bottom) var(--left);
+  background:linear-gradient(to top,#0006,transparent 120px);
+  opacity:1;transition:opacity .18s ease;
+}
+.fpOverlay[data-visible=false]{opacity:0}
+.fpOverlay[data-visible=true] :is(.fpCorner,.fpScrub,.fpPopup){pointer-events:auto}
+.fpCorner,.fpPopup{background:rgba(8,18,22,.86);border:1px solid #ffffff30;box-shadow:0 3px 14px #0003;-webkit-backdrop-filter:blur(14px);backdrop-filter:blur(14px)}
+.fpCorner{height:54px;display:flex;align-items:center;border-radius:28px;padding:4px 6px;gap:2px}
+.fp .fpCorner button,.fp .fpMore :is(button,.fpSpeed){min-height:44px;min-width:44px;font-size:.875rem}
+.fp .fpCorner button{border-radius:24px}
+.fp .fpCorner .fpPlay{width:44px;height:44px}
+.fpCorner svg{height:22px;width:22px}
+.fp .fpCorner button[aria-expanded=true]{color:var(--accent);background:#ffffff1a}
+.fpOverlay .fpScrub{
+  position:absolute;bottom:calc(var(--bottom) + 56px);left:var(--left);right:var(--right);
+}
+.fpScrub .fpTimeline{height:36px}
+.fpScrub .fpTrack{height:4px;background:#f5ffff66;box-shadow:0 0 3px #04101499}
+.fpScrub .fpTrack i{height:8px;top:-2px;background:#f5ffffb3}
+.fpScrub .fpTrack b{width:14px;height:14px;top:-5px;box-shadow:0 0 0 1px #0c171a55,0 1px 5px #0005}
+.fpPopup{
+  position:absolute;bottom:calc(var(--bottom) + 65px);right:var(--right);padding:7px;
+  width:min(300px,calc(100% - var(--left) - var(--right)));border-radius:18px;
+  max-height:calc(100% - var(--bottom) - 75px - env(safe-area-inset-top,0px));
+  overflow:auto;overscroll-behavior:contain;
+}
+.fpViews .fpAngles{display:grid;grid-template-columns:1fr 1fr;gap:4px;border:0;background:none;padding:0}
+.fpViews .fpAngles button{font-size:.9rem;min-height:44px;color:white}
+.fpMore .fpRow{display:flex;align-items:center;justify-content:space-between;padding:2px;gap:2px}
+.fpMore .fpRow+.fpRow,.fpMore .fpTagAction{border-top:1px solid #ffffff26}
+.fpMore .fpTagAction{width:100%;color:var(--accent)}
+.fp .fpMore .fpZoom button{padding:0 3px;min-width:40px}
+.fpMore .fpTime{min-width:0;color:white;text-align:center;padding:0}
+.fpMore .fpTime span{display:inline}
+@container(min-width:720px){
+ .fpOverlay .fpScrub{left:calc(var(--left) + 178px);right:calc(var(--right) + 230px);bottom:calc(var(--bottom) + 9px)}
+}
+@container(max-width:490px){
+ .fp .fpCorner button[aria-label="Camera view"] span{display:none}
+ .fpCorner{gap:0;padding-inline:3px}
+ .fp .fpCorner .fpPlay{width:44px;height:44px}
+}
+@container(max-width:330px){
+ .fpOverlay{--pad:6px}
+ .fp .fpCorner button{min-width:38px}
+ .fp .fpMore .fpZoom button{min-width:34px}
+}
+@media(prefers-reduced-motion:reduce){.fpOverlay{transition:none}}

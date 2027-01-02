@@ -1,6 +1,6 @@
 import {useEffect, useLayoutEffect, useRef, useState, type ReactNode, type PointerEvent as ReactPointerEvent} from 'react';
 import {
-  ArrowLeft, Bookmark, ChevronDown, LoaderCircle, Maximize2, Minimize2,
+  ArrowLeft, Bookmark, Camera, ChevronDown, Ellipsis, Scan, LoaderCircle, Maximize2, Minimize2,
   Pause, Play, Repeat1, RotateCcw, RotateCw, SkipBack, SkipForward,
   StepBack, StepForward, Tag, Volume2, VolumeX, ZoomIn, ZoomOut
 } from 'lucide-react';
@@ -61,6 +61,12 @@ function reframe(initial:Magnification,zoom:number,start:PointXY,end:PointXY=sta
 type Snapshot={from:Magnification,center:PointXY,distance:number};
 type ZoomProps={zoom:Magnification,change:(z:Magnification)=>void};
 const center={x:0,y:0};
+// The visible window and the centered video differ in Fill and Fit modes.
+function anchorAt(el:HTMLElement,x:number,y:number){
+ const r=el.getBoundingClientRect(),view=el.firstElementChild as HTMLElement|null;
+ const width=view?.offsetWidth||r.width,height=view?.offsetHeight||r.height;
+ return {x:(x-r.left-r.width/2)/width,y:(y-r.top-r.height/2)/height};
+}
 function Footage({zoom,change,toggle,children}:ZoomProps & {toggle:()=>void,children:ReactNode}){
  const layer=useRef<HTMLDivElement>(null);
  const zoomRef=useRef(zoom);
@@ -72,9 +78,8 @@ function Footage({zoom,change,toggle,children}:ZoomProps & {toggle:()=>void,chil
  function update(next:Magnification){zoomRef.current=next;change(next)}
  function sample(){
    const [a,b=a]=Array.from(pointers.current.values());
-   const rect=layer.current!.getBoundingClientRect();
    return {
-    center:{x:((a.x+b.x)*.5-rect.left)/rect.width-.5,y:((a.y+b.y)*.5-rect.top)/rect.height-.5},
+    center:anchorAt(layer.current!,(a.x+b.x)*.5,(a.y+b.y)*.5),
     distance:Math.hypot(a.x-b.x,a.y-b.y)
    };
  }
@@ -92,8 +97,8 @@ function Footage({zoom,change,toggle,children}:ZoomProps & {toggle:()=>void,chil
    if(!original||!pointers.current.has(e.pointerId))return;
    pointers.current.set(e.pointerId,{x:e.clientX,y:e.clientY});
    const current=sample();
-   const r=e.currentTarget.getBoundingClientRect();
-   if(!dragged.current&&Math.hypot((current.center.x-original.center.x)*r.width,(current.center.y-original.center.y)*r.height)<4)return;
+   const view=e.currentTarget.firstElementChild as HTMLElement;
+   if(!dragged.current&&Math.hypot((current.center.x-original.center.x)*view.offsetWidth,(current.center.y-original.center.y)*view.offsetHeight)<4)return;
    dragged.current=true;
    const factor=original.distance>0?current.distance/original.distance:1;
    update(reframe(original.from,original.from.scale*factor,original.center,current.center));
@@ -110,7 +115,7 @@ function Footage({zoom,change,toggle,children}:ZoomProps & {toggle:()=>void,chil
      if(!e.deltaY||(!e.ctrlKey&&zoomRef.current.scale<=1&&!e.shiftKey))return;
      e.preventDefault();
      const r=el.getBoundingClientRect();
-     const anchor={x:(e.clientX-r.left)/r.width-.5,y:(e.clientY-r.top)/r.height-.5};
+     const anchor=anchorAt(el,e.clientX,e.clientY);
      const old=zoomRef.current;
      const delta=e.deltaY*(e.deltaMode===1?16:e.deltaMode===2?r.height:1);
      const next=reframe(old,old.scale*Math.exp(-delta*(e.ctrlKey ? .009 : .0022)),anchor);
@@ -157,6 +162,11 @@ export default function FootagePlayer({items,initial,close,onFavorite,onTag,edit
   const [loop,setLoop]=useState(false);
   const [zoom,setZoom]=useState(fit);
   const [full,setFull]=useState(false);
+  const [fitCourt,setFitCourt]=useState(false);
+  const [panel,setPanel]=useState<'camera'|'more'|null>(null);
+  const [idle,setIdle]=useState(false);
+  const hideTimer=useRef<number|undefined>(undefined);
+  const keyboardFocus=useRef(false);
   const [finished,setFinished]=useState(false);
   const drag=useRef<number|null>(null);
   const sought=useRef<number|null>(null);
@@ -320,16 +330,46 @@ export default function FootagePlayer({items,initial,close,onFavorite,onTag,edit
     return ()=>clearTimeout(timer);
   },[busy,index,src]);
 
+  // Keep the same video, pointer gestures and queue mounted when entering
+  // fullscreen. The two floating controls never reserve room below the court.
+  const visible=!full||!playing||!!panel||error||!idle;
+  function wake(){
+    window.clearTimeout(hideTimer.current);
+    setIdle(false);
+    if(full&&playing&&!panel&&!error){
+      hideTimer.current=window.setTimeout(()=>{
+        if(!keyboardFocus.current)setIdle(true);
+      },2700);
+    }
+  }
+  useEffect(()=>{
+    if(!full)setPanel(null);
+    wake();
+    return ()=>window.clearTimeout(hideTimer.current);
+  },[full,playing,panel,error]);
+  useLayoutEffect(()=>{
+    if(full)root.current?.focus({preventScroll:true});
+  },[full]);
+  function tapVideo(){
+    if(!full){toggle();return}
+    if(panel){setPanel(null);return}
+    if(!playing){toggle();return}
+    if(idle)wake();
+    else {window.clearTimeout(hideTimer.current);setIdle(true)}
+  }
   function fullscreen(){
     const node=root.current;
     if(!node)return;
+    setPanel(null);
+    setIdle(false);
+    keyboardFocus.current=false;
     if(full){
       if(document.fullscreenElement===node)void document.exitFullscreen().catch(()=>setFull(false));
       setFull(false);
     }else{
       // iOS may only support native video fullscreen, which hides custom controls.
       setFull(true);
-      if(document.fullscreenEnabled&&node.requestFullscreen)void node.requestFullscreen().catch(()=>{});
+      if(document.fullscreenEnabled&&node.requestFullscreen)void node.requestFullscreen({navigationUI:'hide'}).catch(()=>{});
     }
   }
   useEffect(()=>{
@@ -347,6 +387,11 @@ export default function FootagePlayer({items,initial,close,onFavorite,onTag,edit
   function handleKey(e:KeyboardEvent){
     if(e.defaultPrevented||e.ctrlKey||e.metaKey||e.altKey||document.querySelector('dialog[open], [role="dialog"][aria-modal="true"]'))return;
     const target=e.target as HTMLElement;
+    if(full&&e.key==='Escape'){
+      if(panel)setPanel(null);else fullscreen();
+      e.preventDefault();return;
+    }
+    if(full)wake();
     if(target.closest('input,select,textarea,[contenteditable=true]')||(!root.current?.contains(target)&&target!==document.body))return;
     if(e.key===' '&&target.closest('button'))return;
     switch(e.key.toLowerCase()){
@@ -383,7 +428,49 @@ export default function FootagePlayer({items,initial,close,onFavorite,onTag,edit
   const teams=game.team1.map(title).join(' & ')+' vs '+game.team2.map(title).join(' & ');
   const date=new Date(item.event.day+'T12:00:00Z').toLocaleDateString('en-US',{month:'short',day:'numeric',timeZone:'UTC'});
   const percent=(f:number)=>100*clamp(f/Math.max(frames-1,1),0,1)+'%';
-  return <section className="fp" aria-label="Replay player" ref={root} tabIndex={-1} data-full={full}>
+  const timeline=(
+        <div className="fpTimeline">
+          <div className="fpTrack" aria-hidden="true"><div style={{width:percent(frame)}}/>{point?.hits?.map((hit,i)=><i key={i} data-done={hit<=frame} style={{left:percent(hit)}}/>)}<b style={{left:percent(frame)}}/></div>
+          <input type="range" aria-label={title(noun)+' timeline'} title="Drag to review. Ticks mark shots." min={0} max={frames-1} step={1} value={frame}
+           aria-valuetext={time(frame/fps)+' of '+time(frames/fps)}
+           onPointerDown={e=>{if(e.button===0){pause();drag.current=e.pointerId;e.currentTarget.setPointerCapture(e.pointerId)}}}
+           onPointerUp={endReview} onPointerCancel={endReview} onBlur={endReview} onLostPointerCapture={endReview}
+           onChange={e=>review(+e.currentTarget.value)}/>
+        </div>
+  );
+  const zoomControls=(
+        <div className="fpZoom" role="group" aria-label="Footage zoom">
+          <button type="button" aria-label="Zoom out" title="Zoom out (−)" disabled={zoom.scale<=1} onClick={()=>magnify(-1)}><ZoomOut/></button>
+          <button type="button" aria-label="Reset zoom" title="Reset zoom (0)" onClick={()=>magnify(0)}>{+zoom.scale.toFixed(1)}×</button>
+          <button type="button" aria-label="Zoom in" title="Zoom in (+)" disabled={zoom.scale>=maxZoom} onClick={()=>magnify(1)}><ZoomIn/></button>
+        </div>
+  );
+  const playbackSpeed=(
+          <label className="fpSpeed">{speed}×<ChevronDown/>
+           <select aria-label="Playback speed" value={speed} onChange={e=>{setSpeed(+e.target.value);video.current!.playbackRate=+e.target.value}}>
+            {[.25,.5,.75,1,1.25,1.5,2].map(s=><option value={s} key={s}>{s}×</option>)}
+           </select>
+          </label>
+  );
+  const viewChoices=(
+    point?<div className="fpAngles" role="group" aria-label="Camera view">
+         {angles.map(([a,label],i)=><button type="button" key={a} aria-pressed={angle===a}
+          title={label+' ('+(i+1)+')'} aria-label={a==='side'?'Side view':a==='split'?'Split screen':label}
+          disabled={point.sideOnly&&(a==='base'||a==='split')} onClick={()=>{switchView(a);setPanel(null)}}>{label}</button>)}
+        </div>:<span>{item.clip?.camera_name||'Court recording'}</span>
+  );
+  const previous=<button type="button" aria-label={'Previous '+noun} title={'Previous '+noun+' (←)'} onClick={()=>skip(-1)} disabled={!index}><SkipBack fill="currentColor"/></button>;
+  const next=<button type="button" aria-label={'Next '+noun} title={'Next '+noun+' (→)'} onClick={()=>skip(1)} disabled={index===items.length-1}><SkipForward fill="currentColor"/></button>;
+  const playButton=<button type="button" className="fpPlay" aria-label={playing?'Pause':'Play'} onClick={toggle}>{playing?<Pause fill="currentColor"/>:<Play fill="currentColor"/>}</button>;
+  const exitButton=<button type="button" aria-label={full?'Exit full screen':'Full screen'} title="Full screen (F)" onClick={fullscreen}>{full?<Minimize2/>:<Maximize2/>}</button>;
+  const muteButton=<button type="button" aria-label={muted?'Unmute':'Mute'} title="Mute (M)" onClick={()=>setMuted(!muted)}>{muted?<VolumeX/>:<Volume2/>}</button>;
+  const loopButton=<button type="button" aria-pressed={loop} aria-label={'Loop '+noun} title={'Loop '+noun} onClick={()=>setLoop(!loop)}><Repeat1/></button>;
+  const backFrame=<button type="button" aria-label="Previous frame" title="Previous frame (,)" onClick={()=>step(-1)} disabled={frame<=0}><StepBack/></button>;
+  const nextFrame=<button type="button" aria-label="Next frame" title="Next frame (.)" onClick={()=>step(1)} disabled={frame>=frames-1}><StepForward/></button>;
+  return <section className="fp" aria-label="Replay player" ref={root} tabIndex={-1} data-full={full} data-fit={fitCourt} data-controls={visible}
+    onPointerMove={e=>{if(full&&e.pointerType==='mouse'&&!e.buttons)wake()}}
+    onPointerDownCapture={()=>{keyboardFocus.current=false}}
+    onKeyDownCapture={e=>{if(full&&e.key==='Tab'){keyboardFocus.current=true;wake()}}}>
     <div className="fpHeader">
       <button type="button" onClick={back} aria-label="Back to results"><ArrowLeft/>Results</button>
       <div className="fpTitle" aria-live="polite"><b>{date} · {name}</b><span>{teams}</span></div>
@@ -391,7 +478,7 @@ export default function FootagePlayer({items,initial,close,onFavorite,onTag,edit
     </div>
     <div className="fpStage">
       <div className="fpPicture" data-angle={cameraMode}>
-        <Footage zoom={zoom} change={setZoom} toggle={toggle}>
+        <Footage zoom={zoom} change={setZoom} toggle={tapVideo}>
           <video key={src} ref={video} playsInline disablePictureInPicture disableRemotePlayback preload="auto"
             muted={muted} src={src} aria-label={name+' · '+teams}
             onLoadedMetadata={e=>{
@@ -427,52 +514,65 @@ export default function FootagePlayer({items,initial,close,onFavorite,onTag,edit
          :!playing&&<span aria-hidden="true" className="fpPaused">{finished?'Play again':'Paused'}</span>}
       </div>
     </div>
+    {full?<div className="fpOverlay" data-visible={visible}
+      onPointerDown={()=>{keyboardFocus.current=false;wake()}}
+      onFocus={e=>{keyboardFocus.current=e.target.matches(':focus-visible');wake()}}
+      onBlur={()=>{keyboardFocus.current=false;wake()}}>
+      <div className="fpScrub">{timeline}</div>
+      <div className="fpCorner fpTransport" role="group" aria-label="Playback">
+        {previous}{playButton}{next}
+      </div>
+      <div className="fpCorner fpOptions" role="group" aria-label="View controls">
+        {point&&<button type="button" aria-label="Camera view" aria-expanded={panel==='camera'}
+          title="Camera view" onClick={()=>setPanel(panel==='camera'?null:'camera')}>
+          <Camera/><span>{point.sideOnly?'Side':angles.find(([a])=>a===angle)?.[1]}</span>
+        </button>}
+        <button type="button" aria-label="More controls" aria-expanded={panel==='more'}
+          title="More controls" onClick={()=>setPanel(panel==='more'?null:'more')}><Ellipsis/></button>
+        {exitButton}
+      </div>
+      {panel==='camera'&&point&&<div className="fpPopup fpViews">{viewChoices}</div>}
+      {panel==='more'&&<div className="fpPopup fpMore" role="group" aria-label="Playback options">
+        <div className="fpRow">{muteButton}{playbackSpeed}{loopButton}
+          {point&&<button type="button" title="Favorite" aria-label="Favorite this rally" aria-pressed={point.saved}
+            onClick={()=>onFavorite(item)}><Bookmark fill={point.saved?'currentColor':'none'}/></button>}
+        </div>
+        <div className="fpRow">{backFrame}<span className="fpTime">{time(frame/fps)} / {time(frames/fps)}</span>{nextFrame}</div>
+        <div className="fpRow">{zoomControls}
+          <button type="button" onClick={()=>{setFitCourt(!fitCourt);setZoom(fit);setPanel(null)}}>
+            <Scan/>{fitCourt?'Fill screen':'Fit court'}
+          </button>
+        </div>
+        {point&&<button type="button" className="fpTagAction" onClick={tag}><Tag/>{item.labels.length?'Edit tags':'Tag rally'}</button>}
+      </div>}
+    </div>:<>
     <div className="fpDesk">
       <div className="fpSeek">
-        <button type="button" aria-label="Previous frame" title="Previous frame (,)" onClick={()=>step(-1)} disabled={frame<=0}><StepBack/></button>
-        <div className="fpTimeline">
-          <div className="fpTrack" aria-hidden="true"><div style={{width:percent(frame)}}/>{point?.hits?.map((hit,i)=><i key={i} data-done={hit<=frame} style={{left:percent(hit)}}/>)}<b style={{left:percent(frame)}}/></div>
-          <input type="range" aria-label={title(noun)+' timeline'} title="Drag to review. Ticks mark shots." min={0} max={frames-1} step={1} value={frame}
-           aria-valuetext={time(frame/fps)+' of '+time(frames/fps)}
-           onPointerDown={e=>{if(e.button===0){pause();drag.current=e.pointerId;e.currentTarget.setPointerCapture(e.pointerId)}}}
-           onPointerUp={endReview} onPointerCancel={endReview} onBlur={endReview} onLostPointerCapture={endReview}
-           onChange={e=>review(+e.currentTarget.value)}/>
-        </div>
-        <button type="button" aria-label="Next frame" title="Next frame (.)" onClick={()=>step(1)} disabled={frame>=frames-1}><StepForward/></button>
+        {backFrame}
+        {timeline}
+        {nextFrame}
         <div className="fpTime">{time(frame/fps)} <span>/ {time(frames/fps)}</span></div>
       </div>
       <div className="fpCenter">
         <div className="fpAux">
-          <button type="button" aria-label={muted?'Unmute':'Mute'} title="Mute (M)" onClick={()=>setMuted(!muted)}>{muted?<VolumeX/>:<Volume2/>}</button>
-          <label className="fpSpeed">{speed}×<ChevronDown/>
-           <select aria-label="Playback speed" value={speed} onChange={e=>{setSpeed(+e.target.value);video.current!.playbackRate=+e.target.value}}>
-            {[.25,.5,.75,1,1.25,1.5,2].map(s=><option value={s} key={s}>{s}×</option>)}
-           </select>
-          </label>
+          {muteButton}
+        {playbackSpeed}
         </div>
         <div className="fpTransport">
-          <button type="button" aria-label={'Previous '+noun} title={'Previous '+noun+' (←)'} onClick={()=>skip(-1)} disabled={!index}><SkipBack fill="currentColor"/></button>
+          {previous}
           <button type="button" aria-label="Back 5 seconds" title="Back 5 seconds (J)" onClick={()=>nudge(-1)}><RotateCcw/><span>5</span></button>
-          <button type="button" className="fpPlay" aria-label={playing?'Pause':'Play'} onClick={toggle}>{playing?<Pause fill="currentColor"/>:<Play fill="currentColor"/>}</button>
+          {playButton}
           <button type="button" aria-label="Forward 5 seconds" title="Forward 5 seconds (L)" onClick={()=>nudge(1)}><RotateCw/><span>5</span></button>
-          <button type="button" aria-label={'Next '+noun} title={'Next '+noun+' (→)'} onClick={()=>skip(1)} disabled={index===items.length-1}><SkipForward fill="currentColor"/></button>
+          {next}
         </div>
         <div className="fpAux">
-          <button type="button" aria-pressed={loop} aria-label={'Loop '+noun} title={'Loop '+noun} onClick={()=>setLoop(!loop)}><Repeat1/></button>
-          <button type="button" aria-label={full?'Exit full screen':'Full screen'} title="Full screen (F)" onClick={fullscreen}>{full?<Minimize2/>:<Maximize2/>}</button>
+          {loopButton}
+          {exitButton}
         </div>
       </div>
       <div className="fpModes">
-        {point?<div className="fpAngles" role="group" aria-label="Camera view">
-         {angles.map(([a,label],i)=><button type="button" key={a} aria-pressed={angle===a}
-          title={label+' ('+(i+1)+')'} aria-label={a==='side'?'Side view':a==='split'?'Split screen':label}
-          disabled={point.sideOnly&&(a==='base'||a==='split')} onClick={()=>switchView(a)}>{label}</button>)}
-        </div>:<span>{item.clip?.camera_name||'Court recording'}</span>}
-        <div className="fpZoom" role="group" aria-label="Footage zoom">
-          <button type="button" aria-label="Zoom out" title="Zoom out (−)" disabled={zoom.scale<=1} onClick={()=>magnify(-1)}><ZoomOut/></button>
-          <button type="button" aria-label="Reset zoom" title="Reset zoom (0)" onClick={()=>magnify(0)}>{+zoom.scale.toFixed(1)}×</button>
-          <button type="button" aria-label="Zoom in" title="Zoom in (+)" disabled={zoom.scale>=maxZoom} onClick={()=>magnify(1)}><ZoomIn/></button>
-        </div>
+        {viewChoices}
+        {zoomControls}
       </div>
     </div>
     <div className="fpTools">
@@ -484,5 +584,6 @@ export default function FootagePlayer({items,initial,close,onFavorite,onTag,edit
       {point?.sideOnly&&<span role="status">Side view only for this rally</span>}
       {item.labels.map((l,i)=><span className="fpLabel" key={i}>{l.kind}{l.player?' · '+title(l.player):''}</span>)}
     </div>
+    </>}
   </section>;
 }
