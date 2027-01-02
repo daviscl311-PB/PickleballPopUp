@@ -214,17 +214,21 @@ html:has(.fp[data-full=true]),body:has(.fp[data-full=true]){overflow:hidden;over
 .fp .fpMore .fpZoom button{padding:0 3px;min-width:40px}
 .fpMore .fpTime{min-width:0;color:white;text-align:center;padding:0}
 .fpMore .fpTime span{display:inline}
+/* Keep the scrubber between the actual button groups on wide screens.
+   On phones it moves above them so all five transport buttons stay visible. */
 @container(min-width:720px){
- .fpOverlay .fpScrub{left:calc(var(--left) + 178px);right:calc(var(--right) + 230px);bottom:calc(var(--bottom) + 9px)}
+ .fpOverlay .fpScrub{position:static;order:1;flex:1;min-width:0;margin:0 16px 9px}
+ .fpOverlay .fpOptions{order:2}
 }
-@container(max-width:490px){
+@container(max-width:520px){
  .fp .fpCorner button[aria-label="Camera view"] span{display:none}
  .fpCorner{gap:0;padding-inline:3px}
- .fp .fpCorner .fpPlay{width:44px;height:44px}
+ .fpOverlay{--keySize:clamp(32px,calc((100cqw - var(--left) - var(--right) - 24px)/8),44px)}
+ .fp .fpCorner button,.fp .fpCorner .fpPlay{width:var(--keySize);min-width:var(--keySize);padding:0}
+ .fp .fpCorner .fpPlay{height:var(--keySize);min-height:var(--keySize)}
 }
 @container(max-width:330px){
- .fpOverlay{--pad:6px}
- .fp .fpCorner button{min-width:38px}
+ .fpOverlay{--left:max(5px,env(safe-area-inset-left,0px));--right:max(5px,env(safe-area-inset-right,0px))}
  .fp .fpMore .fpZoom button{min-width:34px}
 }
 @media(prefers-reduced-motion:reduce){.fpOverlay{transition:none}}

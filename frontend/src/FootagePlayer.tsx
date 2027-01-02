@@ -348,7 +348,18 @@ export default function FootagePlayer({items,initial,close,onFavorite,onTag,edit
     return ()=>window.clearTimeout(hideTimer.current);
   },[full,playing,panel,error]);
   useLayoutEffect(()=>{
-    if(full)root.current?.focus({preventScroll:true});
+    if(!full)return;
+    root.current?.focus({preventScroll:true});
+    // Wide phone screens crop the baselines in Fill mode. Start each
+    // orientation at 1× and respect manual framing until the next rotation.
+    const landscape=window.matchMedia('(orientation: landscape)');
+    function frameCourt(){
+      setFitCourt(landscape.matches);
+      setZoom(fit);
+    }
+    frameCourt();
+    landscape.addEventListener('change',frameCourt);
+    return ()=>landscape.removeEventListener('change',frameCourt);
   },[full]);
   function tapVideo(){
     if(!full){toggle();return}
@@ -462,6 +473,13 @@ export default function FootagePlayer({items,initial,close,onFavorite,onTag,edit
   const previous=<button type="button" aria-label={'Previous '+noun} title={'Previous '+noun+' (←)'} onClick={()=>skip(-1)} disabled={!index}><SkipBack fill="currentColor"/></button>;
   const next=<button type="button" aria-label={'Next '+noun} title={'Next '+noun+' (→)'} onClick={()=>skip(1)} disabled={index===items.length-1}><SkipForward fill="currentColor"/></button>;
   const playButton=<button type="button" className="fpPlay" aria-label={playing?'Pause':'Play'} onClick={toggle}>{playing?<Pause fill="currentColor"/>:<Play fill="currentColor"/>}</button>;
+  const transport=(<>
+    {previous}
+    <button type="button" aria-label="Back 5 seconds" title="Back 5 seconds (J)" onClick={()=>nudge(-1)}><RotateCcw/><span>5</span></button>
+    {playButton}
+    <button type="button" aria-label="Forward 5 seconds" title="Forward 5 seconds (L)" onClick={()=>nudge(1)}><RotateCw/><span>5</span></button>
+    {next}
+  </>);
   const exitButton=<button type="button" aria-label={full?'Exit full screen':'Full screen'} title="Full screen (F)" onClick={fullscreen}>{full?<Minimize2/>:<Maximize2/>}</button>;
   const muteButton=<button type="button" aria-label={muted?'Unmute':'Mute'} title="Mute (M)" onClick={()=>setMuted(!muted)}>{muted?<VolumeX/>:<Volume2/>}</button>;
   const loopButton=<button type="button" aria-pressed={loop} aria-label={'Loop '+noun} title={'Loop '+noun} onClick={()=>setLoop(!loop)}><Repeat1/></button>;
@@ -520,7 +538,7 @@ export default function FootagePlayer({items,initial,close,onFavorite,onTag,edit
       onBlur={()=>{keyboardFocus.current=false;wake()}}>
       <div className="fpScrub">{timeline}</div>
       <div className="fpCorner fpTransport" role="group" aria-label="Playback">
-        {previous}{playButton}{next}
+        {transport}
       </div>
       <div className="fpCorner fpOptions" role="group" aria-label="View controls">
         {point&&<button type="button" aria-label="Camera view" aria-expanded={panel==='camera'}
@@ -559,11 +577,7 @@ export default function FootagePlayer({items,initial,close,onFavorite,onTag,edit
         {playbackSpeed}
         </div>
         <div className="fpTransport">
-          {previous}
-          <button type="button" aria-label="Back 5 seconds" title="Back 5 seconds (J)" onClick={()=>nudge(-1)}><RotateCcw/><span>5</span></button>
-          {playButton}
-          <button type="button" aria-label="Forward 5 seconds" title="Forward 5 seconds (L)" onClick={()=>nudge(1)}><RotateCw/><span>5</span></button>
-          {next}
+          {transport}
         </div>
         <div className="fpAux">
           {loopButton}
